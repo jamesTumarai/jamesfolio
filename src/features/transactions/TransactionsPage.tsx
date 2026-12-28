@@ -1,5 +1,5 @@
 import { Suspense, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { lazyPage, loadSalesView } from '@/app/routeLoaders';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -257,11 +257,22 @@ function TxList() {
           )}
         </div>
 
-        {panel === 'filters' && !phone && (
-          <Card>
-            <FilterPanel table={table} base={base} filters={filters} setFilters={setFilters} />
-          </Card>
-        )}
+        <AnimatePresence initial={false}>
+          {panel === 'filters' && !phone && (
+            <motion.div
+              key="tx-filter-panel"
+              initial={{ opacity: 0, height: 0, y: -6 }}
+              animate={{ opacity: 1, height: 'auto', y: 0 }}
+              exit={{ opacity: 0, height: 0, y: -6 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <Card>
+                <FilterPanel table={table} base={base} filters={filters} setFilters={setFilters} />
+              </Card>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {leaves.length === 0 ? (
           <Card className="text-center text-muted-foreground" data-testid="tx-no-match">

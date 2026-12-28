@@ -159,6 +159,8 @@ export const EChart = forwardRef<EChartHandle, EChartProps>(function EChart(
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
   const click = useRef(onClick);
+  const lastSize = useRef({ w: 0, h: 0 });
+  const prevSig = useRef<string | null>(null);
   // Re-drawn on toggle: formatters read the mask flag when the chart draws.
   const mask = usePrefs((s) => s.mask);
   const drawnMask = useRef(mask);
@@ -177,11 +179,23 @@ export const EChart = forwardRef<EChartHandle, EChartProps>(function EChart(
 
   useEffect(() => {
     if (!box.current) return;
-    const c = echarts.init(box.current, undefined, { renderer: 'canvas' });
+    const el = box.current;
+    lastSize.current = { w: el.clientWidth, h: el.clientHeight };
+    prevSig.current = null;
+    const c = echarts.init(el, undefined, { renderer: 'canvas' });
     chart.current = c;
     c.on('click', (p) => click.current?.(p as Parameters<NonNullable<EChartProps['onClick']>>[0]));
-    const ro = new ResizeObserver(() => c.resize());
-    ro.observe(box.current);
+    // Skip the redundant initial ResizeObserver callback when dimensions didn't change — calling c.resize() 1 frame
+    // after init cancels ECharts' entry sweep/grow animation!
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0 && (w !== lastSize.current.w || h !== lastSize.current.h)) {
+        lastSize.current = { w, h };
+        c.resize();
+      }
+    });
+    ro.observe(el);
     const io =
       typeof IntersectionObserver === 'undefined'
         ? null
@@ -192,9 +206,8 @@ export const EChart = forwardRef<EChartHandle, EChartProps>(function EChart(
             },
             { rootMargin: '200px 0px' },
           );
-    io?.observe(box.current);
+    io?.observe(el);
     // On touch the tooltip can hang outside the chart over other content: a tap anywhere else on the page dismisses it.
-    const el = box.current;
     const dismiss = (e: TouchEvent) => {
       if (!el.contains(e.target as Node)) c.dispatchAction({ type: 'hideTip' });
     };
@@ -204,6 +217,7 @@ export const EChart = forwardRef<EChartHandle, EChartProps>(function EChart(
       ro.disconnect();
       io?.disconnect();
       pending.current = null;
+      prevSig.current = null;
       c.dispose();
       chart.current = null;
     };
@@ -215,18 +229,29 @@ export const EChart = forwardRef<EChartHandle, EChartProps>(function EChart(
     // Toggling mask mode swaps labels only: redraw in place, without replaying the entry animation (no flicker).
     const maskToggled = drawnMask.current !== mask;
     drawnMask.current = mask;
-    pending.current = () =>
+    const sObj = shown as Obj;
+    const sig = list(sObj['series'])
+      .map((s) => `${String(s['type'] ?? '')}:${String(s['name'] ?? '')}`)
+      .join('|');
+    pending.current = () => {
+      const sameStructure = prevSig.current !== null && prevSig.current === sig;
+      prevSig.current = sig;
       chart.current?.setOption(
         {
           animation: !reducedMotion() && !maskToggled,
+          animationDuration: 720,
+          animationEasing: 'cubicOut',
+          animationDurationUpdate: 420,
+          animationEasingUpdate: 'cubicOut',
           aria: { enabled: true, label: { description: label } },
           color: theme.palette,
           textStyle: { color: theme.fg, fontFamily: getComputedStyle(document.body).fontFamily, fontWeight: 400 },
           backgroundColor: 'transparent',
           ...shown,
         },
-        { notMerge: true },
+        { notMerge: !sameStructure },
       );
+    };
     if (onScreen.current) flush();
     // Off screen: drawn ahead while the guided tour waits on a stop (see prewarm), else when it scrolls into view.
     else return prewarm(flush);

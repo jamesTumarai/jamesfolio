@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, CircleCheck, Clock, Eye, EyeOff, KeyRound, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
@@ -202,12 +203,23 @@ export function PriceSourceCard({ status, ledger, failed, today, locale, onSetti
           </span>
           <ChevronDown className={cn('size-4 transition-transform', open && 'rotate-180')} aria-hidden />
         </button>
-        {open && (
-          <div className="space-y-3 border-t bg-muted/30 p-4">
-            {keyAndConsent}
-            <div className="flex justify-end">{clearButton}</div>
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div
+              key="exp-key-drawer"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="space-y-3 border-t bg-muted/30 p-4">
+                {keyAndConsent}
+                <div className="flex justify-end">{clearButton}</div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </Card>
     );
   }

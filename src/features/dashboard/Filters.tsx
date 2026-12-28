@@ -77,25 +77,34 @@ export function Filters({ value, preset, symbols, hasThai, hasOptions, today, on
           testId: `preset-${p}`,
         }))}
       />
-      {preset === 'custom' && (
-        <span className="flex items-center gap-1">
-          <input
-            type="date"
-            className="h-10 pointer-coarse:h-11 rounded-lg border bg-background px-2 text-sm"
-            value={value.from ?? ''}
-            aria-label={t('dash.filters.from')}
-            onChange={(e) => onChange({ ...value, from: e.target.value || undefined }, 'custom')}
-          />
-          –
-          <input
-            type="date"
-            className="h-10 pointer-coarse:h-11 rounded-lg border bg-background px-2 text-sm"
-            value={value.to ?? ''}
-            aria-label={t('dash.filters.to')}
-            onChange={(e) => onChange({ ...value, to: e.target.value || undefined }, 'custom')}
-          />
-        </span>
-      )}
+      <AnimatePresence initial={false}>
+        {preset === 'custom' && (
+          <motion.span
+            key="custom-dates"
+            initial={{ opacity: 0, width: 0, scale: 0.96 }}
+            animate={{ opacity: 1, width: 'auto', scale: 1 }}
+            exit={{ opacity: 0, width: 0, scale: 0.96 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="flex items-center gap-1 overflow-hidden"
+          >
+            <input
+              type="date"
+              className="h-10 pointer-coarse:h-11 rounded-lg border bg-background px-2 text-sm"
+              value={value.from ?? ''}
+              aria-label={t('dash.filters.from')}
+              onChange={(e) => onChange({ ...value, from: e.target.value || undefined }, 'custom')}
+            />
+            –
+            <input
+              type="date"
+              className="h-10 pointer-coarse:h-11 rounded-lg border bg-background px-2 text-sm"
+              value={value.to ?? ''}
+              aria-label={t('dash.filters.to')}
+              onChange={(e) => onChange({ ...value, to: e.target.value || undefined }, 'custom')}
+            />
+          </motion.span>
+        )}
+      </AnimatePresence>
 
       <div className="relative">
         <button

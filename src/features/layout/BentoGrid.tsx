@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { Check, LayoutGrid, Plus, RotateCcw } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -160,37 +161,44 @@ export function BentoGrid({ storageKey, tiles, testId }: BentoGridProps) {
         </Button>
       </div>
 
-      {editing && (
-        <section
-          className="rounded-card border border-dashed bg-muted/40 p-3"
-          aria-label={t('layout.hiddenTitle')}
-          data-testid="bento-tray"
-        >
-          <h2 className="mb-2 text-sm font-medium">{t('layout.hiddenTitle')}</h2>
-          {hidden.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('layout.hiddenNone')}</p>
-          ) : (
-            <ul className="flex flex-wrap gap-2">
-              {hidden.map((x) => {
-                const title = byId.get(x.id)?.title ?? x.id;
-                return (
-                  <li key={x.id}>
-                    <button
-                      type="button"
-                      className="inline-flex h-9 items-center gap-1 rounded-full border bg-card px-3 text-sm shadow-sm hover:border-primary hover:text-primary"
-                      aria-label={t('layout.show', { title })}
-                      onClick={() => layout.update((ts) => updateTile(ts, x.id, { hidden: false }))}
-                      data-testid={`bento-show-${x.id}`}
-                    >
-                      <Plus className="size-4" aria-hidden /> {title}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      )}
+      <AnimatePresence initial={false}>
+        {editing && (
+          <motion.section
+            key="bento-tray"
+            initial={{ opacity: 0, height: 0, y: -6 }}
+            animate={{ opacity: 1, height: 'auto', y: 0 }}
+            exit={{ opacity: 0, height: 0, y: -6 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden rounded-card border border-dashed bg-muted/40 p-3"
+            aria-label={t('layout.hiddenTitle')}
+            data-testid="bento-tray"
+          >
+            <h2 className="mb-2 text-sm font-medium">{t('layout.hiddenTitle')}</h2>
+            {hidden.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t('layout.hiddenNone')}</p>
+            ) : (
+              <ul className="flex flex-wrap gap-2">
+                {hidden.map((x) => {
+                  const title = byId.get(x.id)?.title ?? x.id;
+                  return (
+                    <li key={x.id}>
+                      <button
+                        type="button"
+                        className="inline-flex h-9 items-center gap-1 rounded-full border bg-card px-3 text-sm shadow-sm hover:border-primary hover:text-primary"
+                        aria-label={t('layout.show', { title })}
+                        onClick={() => layout.update((ts) => updateTile(ts, x.id, { hidden: false }))}
+                        data-testid={`bento-show-${x.id}`}
+                      >
+                        <Plus className="size-4" aria-hidden /> {title}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </motion.section>
+        )}
+      </AnimatePresence>
 
       {visible.length === 0 && !editing && (
         <p className="rounded-card border border-dashed p-6 text-center text-sm text-muted-foreground">

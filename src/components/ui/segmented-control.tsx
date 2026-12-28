@@ -51,7 +51,7 @@ export function SegmentedControl<T extends string>({
             data-testid={opt.testId}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'relative inline-flex items-center justify-center gap-1.5 rounded-lg whitespace-nowrap transition-colors duration-150',
+              'relative inline-flex select-none items-center justify-center gap-1.5 rounded-lg whitespace-nowrap transition-colors duration-150',
               size === 'sm' ? 'h-7 px-2.5 text-xs' : 'min-h-9 pointer-coarse:min-h-11 px-3 text-sm',
               active
                 ? tone === 'primary'
