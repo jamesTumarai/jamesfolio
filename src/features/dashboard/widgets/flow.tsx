@@ -1,0 +1,350 @@
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ChartCard } from '../ChartCard';
+import { EChart } from '../charts/EChart';
+import { axisLabelFmt, axisStyle, chartHeight, compact, currencySymbol, money, monthLabel, pct, tooltipStyle } from '../fmt';
+import { OTHER } from '../model';
+import { tickerLegend, tickerTooltipRow, useLogoVersion } from '@/lib/tickerLogos';
+import { colorOf, type WidgetProps } from './types';
+
+/** Months × tickers for #3 (bought) and the monthly sales next to it. */
+function MonthlyBarsWidget({ m, theme, locale, phone, sells }: WidgetProps & { sells: boolean }) {
+  const { t } = useTranslation();
+  const logoVer = useLogoVersion();
+  const data = sells ? m.monthlySells : m.monthly;
+  const key = sells ? 'monthlySell' : 'monthly';
+  const title = t(`dash.${key}.title`, { ccy: m.currency });
+  const sym = currencySymbol(m.currency);
+  const otherLabel = t('dash.other');
+  const cumLabel = t('dash.monthly.cumulative');
+  const name = (s: string) => (s === OTHER ? otherLabel : s);
+  const tickerNames = useMemo(() => data.series.filter((s) => s.name !== OTHER).map((s) => s.name), [data.series]);
+  const option = useMemo(() => {
+    const tickerSet = new Set(tickerNames);
+    return {
+      tooltip: {
+        ...tooltipStyle(theme),
+        trigger: 'axis',
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params)
+            ? (params as { axisValueLabel?: string; marker?: string; seriesName?: string; value?: number }[])
+            : [];
+          if (list.length === 0) return '';
+          const head = `<div style="font-weight:700;margin-bottom:4px">${list[0]?.axisValueLabel ?? ''}</div>`;
+          const rows = list
+            .filter((p) => p.seriesName === cumLabel || Number(p.value ?? 0) > 0)
+            .map((p) => {
+              const sName = p.seriesName ?? '';
+              return tickerTooltipRow(p.marker ?? '', sName, `${sym}${money(Number(p.value ?? 0), locale)}`, tickerSet.has(sName));
+            });
+          return head + rows.join('');
+        },
+      },
+      legend: tickerLegend(tickerNames, theme.muted),
+      grid: { left: 8, right: 8, top: 38, bottom: 28, containLabel: true },
+      xAxis: { type: 'category', data: data.months.map((x) => monthLabel(x, locale)), ...axisStyle(theme) },
+      yAxis: [
+        {
+          type: 'value',
+          ...axisStyle(theme),
+          axisLabel: axisLabelFmt(theme, (v: number) => compact(v, locale)),
+        },
+        {
+          type: 'value',
+          ...axisStyle(theme),
+          splitLine: { show: false },
+          axisLabel: axisLabelFmt(theme, (v: number) => compact(v, locale)),
+        },
+      ],
+      dataZoom: data.months.length > 18 ? [{ type: 'inside', startValue: data.months.length - 18 }] : [],
+      series: [
+        ...data.series.map((s) => ({
+          name: s.name === OTHER ? otherLabel : s.name,
+          type: 'bar',
+          stack: 'm',
+          data: s.data,
+          itemStyle: { color: s.name === OTHER ? theme.muted : colorOf(m.colors, theme, s.name) },
+        })),
+        {
+          name: cumLabel,
+          type: 'line',
+          yAxisIndex: 1,
+          data: data.cumulative,
+          symbol: 'none',
+          lineStyle: { width: 2, color: theme.fg },
+          itemStyle: { color: theme.fg },
+        },
+      ],
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, tickerNames, theme, locale, sym, otherLabel, cumLabel, m.colors, logoVer]);
+  return (
+    <ChartCard
+      id={key}
+      title={title}
+      info={t(`dash.${key}.info`)}
+      empty={data.series.length === 0 ? t(sells ? 'dash.empty.noSells' : 'dash.empty.noBuys') : null}
+      table={() => ({
+        columns: [t('dash.col.month'), ...data.series.map((s) => name(s.name)), t('dash.monthly.cumulative')],
+        rows: data.months.map((mo, i) => [
+          monthLabel(mo, locale),
+          ...data.series.map((s) => money(s.data[i]!, locale)),
+          money(data.cumulative[i]!, locale),
+        ]),
+      })}
+    >
+      {(ref) => (
+        <EChart
+          ref={ref}
+          option={option}
+          height={chartHeight(phone, sells ? 260 : 320)}
+          label={title}
+          theme={theme}
+          testId={`chart-${key}`}
+        />
+      )}
+    </ChartCard>
+  );
+}
+
+/** #3 Monthly invested, stacked by ticker (top 8 + other), with the cumulative line. */
+export const MonthlyWidget = (p: WidgetProps) => <MonthlyBarsWidget {...p} sells={false} />;
+
+/** Monthly sales (net received), stacked by ticker, with the cumulative line. */
+export const MonthlySellWidget = (p: WidgetProps) => <MonthlyBarsWidget {...p} sells />;
+
+/** #10 Cumulative capital in THB vs USD: the gap between the lines is the currency effect. */
+export function CapitalWidget({ m, theme, locale, phone }: WidgetProps) {
+  const { t } = useTranslation();
+  const offshore = m.kpis.investedOther !== null;
+  const option = useMemo(
+    () => ({
+      tooltip: { ...tooltipStyle(theme), trigger: 'axis' },
+      legend: { top: 0, textStyle: { color: theme.muted } },
+      grid: { left: 8, right: 8, top: 32, bottom: 8, containLabel: true },
+      xAxis: { type: 'time', ...axisStyle(theme), splitLine: { show: false } },
+      yAxis: [
+        {
+          type: 'value',
+          name: 'THB',
+          ...axisStyle(theme),
+          axisLabel: axisLabelFmt(theme, (v: number) => compact(v, locale)),
+        },
+        ...(offshore
+          ? [
+              {
+                type: 'value',
+                name: 'USD',
+                ...axisStyle(theme),
+                splitLine: { show: false },
+                axisLabel: axisLabelFmt(theme, (v: number) => compact(v, locale)),
+              },
+            ]
+          : []),
+      ],
+      series: [
+        {
+          name: 'THB',
+          type: 'line',
+          step: 'end',
+          symbol: 'none',
+          data: m.capital.dates.map((d, i) => [d, m.capital.thb[i]]),
+          lineStyle: { color: theme.primary },
+          itemStyle: { color: theme.primary },
+        },
+        ...(offshore
+          ? [
+              {
+                name: 'USD',
+                type: 'line',
+                step: 'end',
+                symbol: 'none',
+                yAxisIndex: 1,
+                data: m.capital.dates.map((d, i) => [d, m.capital.ccy[i]]),
+                lineStyle: { color: theme.accent },
+                itemStyle: { color: theme.accent },
+              },
+            ]
+          : []),
+      ],
+    }),
+    [m.capital, theme, locale, offshore],
+  );
+  return (
+    <ChartCard
+      id="capital"
+      title={t('dash.capital.title')}
+      info={t('dash.capital.info')}
+      empty={m.capital.dates.length === 0 ? t('dash.empty.noTrades') : null}
+      table={() => ({
+        columns: [t('dash.col.date'), 'THB', ...(offshore ? ['USD'] : [])],
+        rows: m.capital.dates.map((d, i) => [
+          d,
+          money(m.capital.thb[i]!, locale),
+          ...(offshore ? [money(m.capital.ccy[i]!, locale)] : []),
+        ]),
+      })}
+    >
+      {(ref) => (
+        <EChart
+          ref={ref}
+          option={option}
+          height={chartHeight(phone, 280)}
+          fill
+          label={t('dash.capital.title')}
+          theme={theme}
+          testId="chart-capital"
+        />
+      )}
+    </ChartCard>
+  );
+}
+
+/** Dime's 0.01 USD/share commission for shares under 6.67 USD started on 18 Sep 2023 (spec §6.2 #8). */
+const FEE_POLICY_MONTH = '2023-09';
+
+/** #8 Fees per month (THB) with fee % of traded value. */
+export function FeesWidget({ m, theme, locale, phone }: WidgetProps) {
+  const { t } = useTranslation();
+  const option = useMemo(
+    () => ({
+      tooltip: { ...tooltipStyle(theme), trigger: 'axis' },
+      legend: { top: 0, textStyle: { color: theme.muted } },
+      grid: { left: 8, right: 8, top: 32, bottom: 8, containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: m.fees.months,
+        ...axisStyle(theme),
+        axisLabel: axisLabelFmt(theme, (v: string) => monthLabel(v, locale)),
+      },
+      yAxis: [
+        { type: 'value', name: 'THB', ...axisStyle(theme) },
+        {
+          type: 'value',
+          ...axisStyle(theme),
+          splitLine: { show: false },
+          axisLabel: axisLabelFmt(theme, (v: number) => pct(v, locale, 2)),
+        },
+      ],
+      series: [
+        {
+          name: t('dash.fees.fee'),
+          type: 'bar',
+          data: m.fees.fee,
+          itemStyle: { color: theme.accent },
+          ...(m.fees.months.includes(FEE_POLICY_MONTH)
+            ? {
+                markLine: {
+                  symbol: 'none',
+                  label: { formatter: t('dash.fees.policy'), color: theme.muted },
+                  lineStyle: { color: theme.muted, type: 'dashed' },
+                  data: [{ xAxis: FEE_POLICY_MONTH }],
+                },
+              }
+            : {}),
+        },
+        {
+          name: t('dash.fees.pct'),
+          type: 'line',
+          yAxisIndex: 1,
+          data: m.fees.pct,
+          symbol: 'circle',
+          symbolSize: 5,
+          lineStyle: { color: theme.fg },
+          itemStyle: { color: theme.fg },
+        },
+      ],
+    }),
+    [m.fees, theme, locale, t],
+  );
+  return (
+    <ChartCard
+      id="fees"
+      title={t('dash.fees.title')}
+      info={t('dash.fees.info')}
+      empty={m.fees.months.length === 0 ? t('dash.empty.noTrades') : null}
+      table={() => ({
+        columns: [t('dash.col.month'), t('dash.fees.fee'), t('dash.fees.pct')],
+        rows: m.fees.months.map((mo, i) => [
+          monthLabel(mo, locale),
+          money(m.fees.fee[i]!, locale),
+          pct(m.fees.pct[i]!, locale, 3),
+        ]),
+      })}
+    >
+      {(ref) => (
+        <EChart
+          ref={ref}
+          option={option}
+          height={chartHeight(phone, 280)}
+          fill
+          label={t('dash.fees.title')}
+          theme={theme}
+          testId="chart-fees"
+        />
+      )}
+    </ChartCard>
+  );
+}
+
+/** #9 Effective FX paid on each buy vs the BOT rate printed in the documents. */
+export function FxWidget({ m, theme, phone }: WidgetProps) {
+  const { t } = useTranslation();
+  const option = useMemo(
+    () => ({
+      tooltip: { ...tooltipStyle(theme), trigger: 'item' },
+      legend: { top: 0, textStyle: { color: theme.muted } },
+      grid: { left: 8, right: 8, top: 32, bottom: 8, containLabel: true },
+      xAxis: { type: 'time', ...axisStyle(theme), splitLine: { show: false } },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        ...axisStyle(theme),
+        axisLabel: axisLabelFmt(theme, (v: number) => v.toFixed(2)),
+      },
+      series: [
+        {
+          name: t('dash.fx.paid'),
+          type: 'scatter',
+          symbolSize: 5,
+          data: m.fx.days.map(([d, v, n]) => ({ value: [d, v], name: String(n) })),
+          itemStyle: { color: theme.info, opacity: 0.7 },
+        },
+        {
+          name: t('dash.fx.bot'),
+          type: 'line',
+          step: 'end',
+          symbol: 'none',
+          data: m.fx.bot,
+          lineStyle: { color: theme.accent, width: 2 },
+          itemStyle: { color: theme.accent },
+        },
+      ],
+    }),
+    [m.fx, theme, t],
+  );
+  return (
+    <ChartCard
+      id="fx"
+      title={t('dash.fx.title')}
+      info={t('dash.fx.info')}
+      empty={m.fx.days.length === 0 ? t('dash.empty.noFx') : null}
+      table={() => ({
+        columns: [t('dash.col.date'), t('dash.col.buys'), t('dash.fx.paid')],
+        rows: m.fx.days.map(([d, v, n]) => [d, n, v.toFixed(4)]),
+      })}
+    >
+      {(ref) => (
+        <EChart
+          ref={ref}
+          option={option}
+          height={chartHeight(phone, 280)}
+          fill
+          label={t('dash.fx.title')}
+          theme={theme}
+          testId="chart-fx"
+        />
+      )}
+    </ChartCard>
+  );
+}

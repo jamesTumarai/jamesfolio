@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#059669" />
+    <meta name="description" content="Jamesfolio — แอพจัดการพอร์ตการลงทุนและวางแผนภาษีส่วนตัว ทำงานในเครื่องของคุณเท่านั้น" />
+    <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <title>Jamesfolio — พอร์ตการลงทุนและวางแผนภาษีส่วนตัว</title>
+    <style>
+      /* Shown only until React mounts (it replaces everything in #root). The chart waits 0.3s, so a normal load shows
+         nothing (no flash) and a slow one shows a line drawing itself upward, like the logo. The same classes are the
+         page loader in the app (src/components/ChartLoader.tsx; keep the SVGs in sync), so this <style> must stay in
+         <head>. The text is visually hidden the standard screen-reader way (not same-colour text, which search engines
+         treat as spam). */
+      .boot { display: flex; min-height: 100vh; min-height: 100dvh; align-items: center; justify-content: center; }
+      .boot-chart { opacity: 0; animation: boot-in 0.3s ease-out 0.3s forwards; }
+      .boot-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .boot-line { stroke-dasharray: 100; stroke-dashoffset: 100; animation: boot-draw 1.8s ease-in-out infinite; }
+      .boot-arrow { opacity: 0; animation: boot-tip 1.8s ease-in-out infinite; }
+      @keyframes boot-in { to { opacity: 1; } }
+      @keyframes boot-draw { 0% { stroke-dashoffset: 100; opacity: 1; } 55%, 85% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+      @keyframes boot-tip { 0%, 45% { opacity: 0; transform: translate(-4px, 4px); } 60%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-chart { animation-duration: 0s; }
+        .boot-line { animation: none; stroke-dashoffset: 0; }
+        .boot-arrow { animation: none; opacity: 1; }
+      }
+    </style>
+    <noscript>
+      <!-- Without JavaScript the app never mounts: show the description instead of a chart that would draw forever. -->
+      <style>
+        .boot { min-height: auto; padding: 2rem 1rem; text-align: center; }
+        .boot-chart { display: none; }
+        .boot-sr { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+      </style>
+    </noscript>
+  </head>
+  <body>
+    <!--
+      A loading animation, plus a short description for search engines and screen readers.
+      React's createRoot().render() replaces everything inside #root on first render.
+    -->
+    <div id="root">
+      <main class="boot">
+        <svg class="boot-chart" width="84" height="84" viewBox="0 0 512 512" role="img" aria-label="กำลังโหลด">
+          <rect x="4" y="4" width="504" height="504" rx="128" fill="#ffffff" stroke="#e4e4e7" stroke-width="10" />
+          <rect class="boot-arrow" x="148" y="214" width="54" height="54" rx="16" fill="#09090b" />
+          <rect class="boot-arrow" x="228" y="160" width="54" height="108" rx="16" fill="#09090b" />
+          <path class="boot-line" pathLength="100" d="M337 141 V286 C337 340 296 371 242 371 C198 371 168 354 156 330" fill="none" stroke="#09090b" stroke-width="54" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div class="boot-sr">
+          <h1>Jamesfolio</h1>
+          <p>แอพจัดการพอร์ตการลงทุนจากเอกสาร Dime! ที่ทำงานในเบราว์เซอร์ของคุณทั้งหมด ไม่มีการอัปโหลดข้อมูล</p>
+          <p lang="en">Jamesfolio — A local-only investment portfolio tracker, DCA planner, and Thai tax estimator.</p>
+          <p>ไม่มีส่วนเกี่ยวข้องกับ บล. เคเคพี ไดม์ และไม่ใช่คำแนะนำทางภาษีหรือการลงทุน</p>
+        </div>
+      </main>
+    </div>
+    <noscript>ต้องเปิด JavaScript เพื่อใช้งาน Jamesfolio · Jamesfolio needs JavaScript to run.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

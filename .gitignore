@@ -1,0 +1,26 @@
+docs/raw_mbox/
+docs/unlock_for_agent_to_understand/
+docs/raw_pdf/
+docs/pdf_statement_unlock/
+docs/pdf_statement/
+
+/tools/
+docs/review-spec-vs-real-files.md
+local-fixtures/
+.env.local
+
+# build / tooling
+node_modules/
+dist/
+dev-dist/
+coverage/
+playwright-report/
+test-results/
+*.local
+.env*
+!.env.example
+tests/e2e/.fixtures/
+# demo notes: generated before dev/build by `npm run demo:files` (fake data, see DECISIONS.md)
+src/features/demo/files/
+*.tsbuildinfo
+docs/Guide_pic/

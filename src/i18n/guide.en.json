@@ -1,0 +1,146 @@
+{
+  "fromMail": {
+    "title": "No files yet? Take them from the e-mails Dime sent you",
+    "lead": "Dime e-mails a PDF confirmation note for every trade. Pick the mailbox you use with Dime and follow the guide.",
+    "gmail": "Import from Gmail",
+    "gmailSub": "10 steps with pictures, ~5 min",
+    "outlook": "Import from Outlook",
+    "outlookSub": "Experimental: gather the e-mails into one .eml in Outlook on the web",
+    "soon": "Experimental",
+    "recommended": "Recommended"
+  },
+  "back": "Back to Import",
+  "zoom": "Enlarge picture",
+  "close": "Close",
+  "copy": "Copy",
+  "copied": "Copied",
+  "stepN": "Step {{n}}",
+  "gmail": {
+    "title": "Import from Gmail",
+    "lead": "Gather the confirmation e-mails Dime sent you into one file, then bring it to the Import page.",
+    "chips": {
+      "time": "~5 min",
+      "private": "Data stays on your device"
+    },
+    "part1": {
+      "title": "Label in Gmail",
+      "note": "once only"
+    },
+    "part2": {
+      "title": "Export with Google Takeout"
+    },
+    "part3": {
+      "title": "Download and import"
+    },
+    "s1": {
+      "action": "Search for Dime's e-mails, then click the **search options** icon (the sliders at the end of the search box)",
+      "alt": "Gmail search box and the search options button",
+      "open": "Open Gmail"
+    },
+    "s2": {
+      "action": "Click **Create filter**",
+      "alt": "Create filter button"
+    },
+    "s3": {
+      "action": "Tick **Apply the label**, choose **Dime**, and tick **Also apply filter to matching conversations** → **Create filter**",
+      "warn": "Don't skip the last box, or older e-mails get no label",
+      "alt": "Filter options: Apply the label Dime and Also apply filter to matching conversations ticked",
+      "sub": "First time: **New label…** → **Dime** → **Create**",
+      "subAlt": "New label dialog named Dime"
+    },
+    "s5": {
+      "action": "Open Google Takeout → **Deselect all**",
+      "open": "Open Takeout",
+      "alt": "Deselect all button"
+    },
+    "s6": {
+      "action": "Tick **Mail** → click **All Mail data included**",
+      "alt": "Mail row in Google Takeout"
+    },
+    "s7": {
+      "action": "Untick **Include all messages in Mail** → choose only **Dime** → **OK**",
+      "warn": "Leave it ticked and you get the whole mailbox: a big file and a long wait",
+      "alt": "Mail content options with only Dime"
+    },
+    "s8": {
+      "action": "Scroll to the end, click **Next step**",
+      "alt": "Next step button"
+    },
+    "s9": {
+      "action": "Keep the defaults, click **Create export**",
+      "alt": "Create export button"
+    },
+    "s10": {
+      "action": "Wait 2–3 min for Google's e-mail → its button → **Download**",
+      "alt": "E-mail saying the data is ready"
+    },
+    "s11": {
+      "action": "Unzip (Windows: right-click → **Extract All** · Mac: double-click) and find the file ending in **.mbox** in the **Takeout** folder",
+      "password": "PDF password = date of birth, **Gregorian year**, 8 digits, e.g. 30041991",
+      "go": "Go to Import",
+      "alt": "Zip file extracted to a folder",
+      "done": "On the Import page drop the .mbox in the box → enter the PDF password → your trades appear · importing again never counts twice"
+    },
+    "next": "Next time new e-mails are labelled already: start at step 4.",
+    "help": {
+      "title": "Stuck?",
+      "noLabel": "No Dime label in Takeout: redo step 3",
+      "account": "Still no label: check Takeout uses the same Google account you labelled",
+      "noMail": "No e-mail after a long wait: check progress on takeout.google.com; it can take hours",
+      "relogin": "Google asks for your password when downloading: that's normal",
+      "expired": "Download link expired (7 days): create a new export from step 4",
+      "noMbox": "Can't find the .mbox: search the extracted folder for .mbox",
+      "zip": "The Import page doesn't take .zip yet: unzip first"
+    }
+  },
+  "outlook": {
+    "title": "Import from Outlook",
+    "badge": "Experimental",
+    "lead": "Outlook has nothing like Google Takeout, but you can drag all of Dime's e-mails into one new mail and download it as a .eml file. Jamesfolio takes the PDFs from every e-mail inside.",
+    "experiment": "Why experimental: we receive Dime's e-mails in Gmail, so this hasn't been tried with Dime's e-mails in Outlook. The way itself does pull out the attached PDFs, so if Dime sends the same PDFs as to Gmail it should work. If the import fails, please tell us.",
+    "chips": {
+      "time": "~3 min"
+    },
+    "part1": {
+      "title": "Find Dime's e-mails"
+    },
+    "part2": {
+      "title": "Put them in one file"
+    },
+    "part3": {
+      "title": "Import"
+    },
+    "s1": {
+      "action": "Open **Outlook on the web** on a computer, paste this in the **Search** box and press Enter",
+      "open": "Open Outlook"
+    },
+    "s2": {
+      "action": "Tick the box before **Results** to select every result"
+    },
+    "s3": {
+      "action": "Click **New mail**. No recipient needed"
+    },
+    "s4": {
+      "action": "Drag the selected e-mails onto **Drop messages here**. Each one becomes an **Outlook Item**",
+      "warn": "Don't send it"
+    },
+    "s5": {
+      "action": "Open the **Options** tab → **Download** to get one **.eml** file"
+    },
+    "s6": {
+      "action": "On the Import page, drop the **.eml** file in the box and enter the PDF password · importing again never counts twice"
+    },
+    "help": {
+      "title": "Stuck? Try these",
+      "forward": "Dragging doesn't work: select the e-mails → right-click → Forward as attachment gives a new mail with them attached; carry on from step 5",
+      "size": "Not all attached, or Outlook says it's too large: do it in parts, e.g. one year at a time (add received:2025 to the search). Several .eml files can be dropped together",
+      "noPdf": "Imported but no trades: check that the draft carries Dime's e-mails, not just their PDFs. If you only have PDFs, download them and drop them on the Import page",
+      "desktop": "Classic Outlook for Windows: dragging e-mails to the desktop makes .msg files, which Jamesfolio can't read yet; use Outlook on the web instead"
+    },
+    "gmailToo": "If a Gmail account also receives Dime's e-mails, the Gmail guide is tested.",
+    "toGmail": "See the Gmail guide",
+    "video": {
+      "alt": "Demo: gathering e-mails in Outlook on the web and downloading them as one .eml file"
+    }
+  }
+}

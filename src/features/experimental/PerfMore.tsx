@@ -1,0 +1,167 @@
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ChartCard } from '@/features/dashboard/ChartCard';
+import { EChart } from '@/features/dashboard/charts/EChart';
+import { axisLabelFmt, axisStyle, chartHeight, monthLabel, pct, tooltipStyle } from '@/features/dashboard/fmt';
+import type { PerfAnalytics } from '@/domain/perfAnalytics';
+import { lineSeries, timeAxis, type ChartProps } from './PerfCharts';
+import { legendStyle } from '@/features/dashboard/charts/chartStyle';
+import { tickerTooltipTitle } from '@/lib/tickerLogos';
+
+/**
+ * Experimental charts that read the portfolio like a fund factsheet: the month × year return grid, how much of each
+ * year's return came from the baht, and how concentrated the portfolio has been over time.
+ */
+
+export interface MoreProps extends ChartProps {
+  a: PerfAnalytics;
+}
+
+export const pctAxis = (theme: ChartProps['theme'], locale: ChartProps['locale']) => ({
+  type: 'value',
+  ...axisStyle(theme),
+  axisLabel: axisLabelFmt(theme, (v: number) => pct(v, locale, 0)),
+});
+
+const MONTHS = Array.from({ length: 12 }, (_, i) => `2024-${String(i + 1).padStart(2, '0')}`);
+
+/** #5 Month × year returns, each cell labelled (colour is never the only cue), with the year's total last. */
+export function MonthlyGridChart({ a, theme, locale, phone }: MoreProps) {
+  const { t } = useTranslation();
+  const g = a.monthly;
+  const option = useMemo(() => {
+    const cols = [...MONTHS.map((m) => monthLabel(m, locale).split(' ')[0]!), t('exp.grid.year')];
+    const cells: [number, number, number | '-'][] = [];
+    g.years.forEach((_, y) => {
+      g.values[y]!.forEach((v, m) => cells.push([m, y, v ?? '-']));
+      cells.push([12, y, g.yearTotal[y] ?? '-']);
+    });
+    const monthMax = Math.max(0.01, ...g.values.flat().map((v) => Math.abs(v ?? 0)));
+    return {
+      tooltip: {
+        ...tooltipStyle(theme),
+        formatter: (p: { value: [number, number, number | '-'] }) =>
+          `${g.years[p.value[1]]} · ${cols[p.value[0]]}<br/>${p.value[2] === '-' ? '–' : pct(p.value[2], locale)}`,
+      },
+      grid: { left: 8, right: 8, top: 8, bottom: 8, containLabel: true },
+      xAxis: { type: 'category', data: cols, ...axisStyle(theme), splitArea: { show: false } },
+      yAxis: { type: 'category', data: g.years.map(String), inverse: true, ...axisStyle(theme) },
+      visualMap: {
+        show: false,
+        min: -monthMax,
+        max: monthMax,
+        dimension: 2,
+        inRange: { color: [theme.negative, theme.card, theme.positive] },
+      },
+      series: [
+        {
+          type: 'heatmap',
+          data: cells,
+          label: {
+            show: !phone,
+            color: theme.fg,
+            fontSize: 10,
+            formatter: (p: { value: [number, number, number | '-'] }) =>
+              p.value[2] === '-' ? '' : pct(p.value[2], locale, 1),
+          },
+          itemStyle: { borderColor: theme.border, borderWidth: 1 },
+        },
+      ],
+    };
+  }, [g, theme, locale, phone, t]);
+  return (
+    <ChartCard
+      id="exp-grid"
+      title={t('exp.grid.title')}
+      info={t('exp.grid.info')}
+      empty={g.years.length === 0 ? t('exp.noTrades') : null}
+      table={() => ({
+        columns: [t('exp.yearly.year'), ...MONTHS.map((m) => monthLabel(m, locale).split(' ')[0]!), t('exp.grid.year')],
+        rows: g.years.map((y, i) => [
+          y,
+          ...g.values[i]!.map((v) => pct(v, locale)),
+          pct(g.yearTotal[i] ?? null, locale),
+        ]),
+      })}
+    >
+      {(ref) => (
+        <EChart
+          ref={ref}
+          option={option}
+          height={Math.max(160, 48 + g.years.length * (phone ? 28 : 36))}
+          label={t('exp.grid.title')}
+          theme={theme}
+          testId="chart-exp-grid"
+        />
+      )}
+    </ChartCard>
+  );
+}
+
+/** #7 Weight of the largest holding and the top five, week by week. */
+export function ConcentrationChart({ a, r, theme, locale, phone }: MoreProps) {
+  const { t } = useTranslation();
+  const c = a.concentration;
+  const option = useMemo(
+    () => ({
+      tooltip: {
+        ...tooltipStyle(theme),
+        trigger: 'axis',
+        formatter: (ps: { dataIndex: number }[]) => {
+          const i = ps[0]?.dataIndex ?? 0;
+          return [
+            r.weeks[i],
+            `${t('exp.conc.top1')}: ${pct(c.top1[i] ?? null, locale)}${c.leader[i] ? ` · ${tickerTooltipTitle(c.leader[i]!)}` : ''}`,
+            `${t('exp.conc.top5')}: ${pct(c.top5[i] ?? null, locale)}`,
+            t('exp.conc.count', { n: c.count[i] ?? 0 }),
+          ].join('<br/>');
+        },
+      },
+      legend: legendStyle(theme),
+      grid: { left: 8, right: 8, top: 32, bottom: 8, containLabel: true },
+      xAxis: timeAxis(theme),
+      yAxis: { ...pctAxis(theme, locale), min: 0, max: 1 },
+      series: [
+        lineSeries(t('exp.conc.top1'), c.top1, r.weeks, theme.negative, {
+          lineStyle: { width: 2, color: theme.negative },
+        }),
+        lineSeries(t('exp.conc.top5'), c.top5, r.weeks, theme.primary, {
+          lineStyle: { width: 2, type: 'dashed', color: theme.primary },
+        }),
+      ],
+    }),
+    [c, r.weeks, theme, locale, t],
+  );
+  return (
+    <ChartCard
+      id="exp-conc"
+      title={t('exp.conc.title')}
+      info={t('exp.conc.info')}
+      empty={c.top1.every((v) => v === null) ? t('exp.noTrades') : null}
+      table={() => ({
+        columns: [t('exp.conc.week'), t('exp.conc.top1'), t('exp.conc.leader'), t('exp.conc.top5'), t('exp.conc.held')],
+        rows: r.weeks
+          .map((w, i) => [
+            w,
+            pct(c.top1[i] ?? null, locale),
+            c.leader[i] ?? '–',
+            pct(c.top5[i] ?? null, locale),
+            c.count[i] ?? 0,
+          ])
+          .reverse(),
+      })}
+    >
+      {(ref) => (
+        <EChart
+          ref={ref}
+          option={option}
+          height={chartHeight(phone, 300)}
+          fill
+          label={t('exp.conc.title')}
+          theme={theme}
+          testId="chart-exp-conc"
+        />
+      )}
+    </ChartCard>
+  );
+}
