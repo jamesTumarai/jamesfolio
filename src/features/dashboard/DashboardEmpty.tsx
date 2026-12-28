@@ -190,7 +190,7 @@ export function DashboardEmpty({ touch }: { touch: boolean }) {
           </Link>
         </motion.div>
 
-        {/* Right: Native Optical-Flow Morphed Seamless Loop Cat Video (symmetric 5:4 crop)
+        {/* Right: Pure Native Seamless-Loop Cat Video (symmetric 5:4 crop, zero cross-blend)
             Putting dark:bg-background on the isolated motion parent guarantees mix-blend-screen ALWAYS has the exact
             page background to blend against on frame 0 — zero black-rectangle flash during route/tab transitions! */}
         <motion.div
