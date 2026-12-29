@@ -6,10 +6,12 @@ import { MotionCard } from '@/components/ui/page-motion';
 import { toast } from '@/components/ui/toast';
 import { dayLabel } from '@/features/dashboard/fmt';
 import { exchangesOf } from '@/features/dashboard/marketPrices';
+import { alpacaReady, refreshAlpaca } from '@/features/experimental/alpaca';
 import { refreshQuotes } from '@/features/experimental/latestQuote';
 import { PriceError, readApiKey, readConsent } from '@/features/experimental/twelveData';
 import type { EnrichedPosition, PortfolioSnapshot } from '@/features/tools/usePortfolioData';
 import { cn } from '@/lib/cn';
+import { useLivePrices } from './useLivePrices';
 
 type Locale = 'th' | 'en';
 
@@ -64,9 +66,12 @@ export function PriceUpdateButton({ data, locale }: { data: PortfolioSnapshot; l
   const th = locale === 'th';
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const held = priced(data.positions);
+  const live = useLivePrices(held.map((p) => p.symbol).sort().join(','));
   if (held.length === 0) return null;
 
-  if (!readApiKey().trim() || !readConsent()) {
+  const twelve = readConsent() ? readApiKey().trim() : '';
+  const alpaca = alpacaReady();
+  if (!twelve && !alpaca) {
     return (
       <Link to="/experimental" className={PILL}>
         <KeyRound className="size-3.5" aria-hidden />
@@ -76,15 +81,42 @@ export function PriceUpdateButton({ data, locale }: { data: PortfolioSnapshot; l
   }
 
   const run = async () => {
+    if (!readConsent()) {
+      toast.error(th ? 'ยังไม่ได้ยินยอมให้ดึงราคา' : 'Fetching prices is not allowed yet');
+      return;
+    }
     const exchange = exchangesOf(data.transactions);
-    const wanted = [{ symbol: 'USD/THB' }, ...held.map((p) => ({ symbol: p.symbol, exchange: exchange.get(p.symbol) }))];
-    setProgress({ done: 0, total: wanted.length });
+    let missing = held.map((p) => p.symbol);
+    let failed: string | null = null;
+    let rateAsked = false;
+    setProgress({ done: 0, total: missing.length + 1 });
     try {
-      const { missing } = await refreshQuotes(wanted, readApiKey().trim(), (done, total) => setProgress({ done, total }));
-      if (missing.length > 0) {
+      if (alpaca) {
+        try {
+          missing = (await refreshAlpaca(missing)).missing;
+        } catch (e) {
+          failed = `exp.alpaca.error.${e instanceof PriceError ? e.kind : 'UNKNOWN'}`;
+        }
+      }
+      if (twelve && readConsent()) {
+        rateAsked = true;
+        const wanted = [{ symbol: 'USD/THB' }, ...missing.map((symbol) => ({ symbol, exchange: exchange.get(symbol) }))];
+        missing = (await refreshQuotes(wanted, twelve, (done, total) => setProgress({ done, total }))).missing;
+      }
+      if (failed) {
+        toast.error(t(failed));
+      } else if (missing.length > 0) {
         toast.info(th ? `ไม่มีราคาของ ${missing.join(', ')}` : `No price for ${missing.join(', ')}`);
       } else {
-        toast.success(th ? 'อัปเดตราคาแล้ว' : 'Prices updated');
+        toast.success(
+          rateAsked
+            ? th
+              ? 'อัปเดตราคาแล้ว'
+              : 'Prices updated'
+            : th
+              ? 'อัปเดตราคาแล้ว (USD/THB ใช้เรตเดิม)'
+              : 'Prices updated (USD/THB keeps the earlier rate)',
+        );
       }
     } catch (e) {
       toast.error(t(`exp.error.${e instanceof PriceError ? e.kind : 'UNKNOWN'}`));
@@ -94,10 +126,25 @@ export function PriceUpdateButton({ data, locale }: { data: PortfolioSnapshot; l
   };
 
   return (
-    <button type="button" onClick={() => void run()} disabled={!!progress} className={PILL} data-testid="price-update">
-      <RefreshCw className={cn('size-3.5', progress && 'animate-spin')} aria-hidden />
-      {progress ? `${progress.done}/${progress.total}` : th ? 'อัปเดตราคา' : 'Update prices'}
-    </button>
+    <>
+      {live !== 'off' && (
+        <span
+          className={cn(
+            'inline-flex items-center gap-1.5 text-xs font-semibold',
+            live === 'live' ? 'text-positive' : live === 'idle' ? 'text-muted-foreground' : 'text-warn',
+          )}
+          data-testid="price-live"
+          data-state={live}
+        >
+          <span className="size-1.5 rounded-full bg-current" aria-hidden />
+          {t(live === 'live' || live === 'idle' ? `exp.alpaca.${live}` : `exp.alpaca.error.${live}`)}
+        </span>
+      )}
+      <button type="button" onClick={() => void run()} disabled={!!progress} className={PILL} data-testid="price-update">
+        <RefreshCw className={cn('size-3.5', progress && 'animate-spin')} aria-hidden />
+        {progress ? `${progress.done}/${progress.total}` : th ? 'อัปเดตราคา' : 'Update prices'}
+      </button>
+    </>
   );
 }
 

@@ -10,6 +10,7 @@ import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/formatDate';
 import { clearPriceCache, readApiKey, readConsent, writeApiKey, writeConsent } from './twelveData';
 import { readMassiveKey, writeMassiveKey } from './massive';
+import { isPaperId, readAlpacaKey, writeAlpacaKey } from './alpaca';
 import { countPrices, newestFetchDay } from './priceStore';
 import { lastCloseDay } from './closeDay';
 import { releaseAutoUpdate } from './autoUpdate';
@@ -37,6 +38,7 @@ export function PriceSourceCard({ status, ledger, failed, today, locale, onSetti
   const { t } = useTranslation();
   const [apiKey, setApiKey] = useState(readApiKey);
   const [massiveKey, setMassiveKey] = useState(readMassiveKey);
+  const [alpaca, setAlpaca] = useState(readAlpacaKey);
   const [agreed, setAgreed] = useState(readConsent);
   const [open, setOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -117,6 +119,28 @@ export function PriceSourceCard({ status, ledger, failed, today, locale, onSetti
           writeMassiveKey(massiveKey);
           onSettingsSaved();
         }}
+      />
+      <KeyField
+        id="exp-alpaca-id"
+        label={t('exp.alpaca.idLabel')}
+        help={t('exp.alpaca.help')}
+        href="https://app.alpaca.markets/paper/dashboard/overview"
+        value={alpaca.id}
+        onChange={(id) => setAlpaca((k) => ({ ...k, id }))}
+        onBlur={() => writeAlpacaKey(alpaca.id, alpaca.secret)}
+      />
+      {alpaca.id.trim() && !isPaperId(alpaca.id) && (
+        <p className="text-sm text-danger" role="alert" data-testid="exp-alpaca-paper-only">
+          {t('exp.alpaca.paperOnly')}
+        </p>
+      )}
+      <KeyField
+        id="exp-alpaca-secret"
+        label={t('exp.alpaca.secretLabel')}
+        help={t('exp.alpaca.secretHelp')}
+        value={alpaca.secret}
+        onChange={(secret) => setAlpaca((k) => ({ ...k, secret }))}
+        onBlur={() => writeAlpacaKey(alpaca.id, alpaca.secret)}
       />
       <label className="flex items-start gap-2 pt-1 text-sm">
         <input
@@ -253,7 +277,7 @@ interface KeyFieldProps {
   label: string;
   help: string;
   /** Where to get a free key. */
-  href: string;
+  href?: string;
   value: string;
   onChange(v: string): void;
   onBlur?(): void;
@@ -291,9 +315,11 @@ function KeyField({ id, label, help, href, value, onChange, onBlur }: KeyFieldPr
       </div>
       <p className="text-xs text-muted-foreground">
         {help}{' '}
-        <a href={href} target="_blank" rel="noreferrer noopener" className="underline">
-          {new URL(href).hostname}
-        </a>
+        {href && (
+          <a href={href} target="_blank" rel="noreferrer noopener" className="underline">
+            {new URL(href).hostname}
+          </a>
+        )}
       </p>
     </div>
   );

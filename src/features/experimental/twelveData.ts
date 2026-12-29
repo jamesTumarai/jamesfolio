@@ -5,6 +5,7 @@ import { mondayOf } from '@/domain/performance';
 import { perMinuteLimiter } from './rateLimit';
 import { guardSignal, isOffline } from './fetchGuard';
 import { exchangeParam, seriesKey } from './priceKey';
+import { endOfDayCloseAt, liveCloseAt } from './closeTime';
 import { clearPrices, readSeriesMany, writeSeries, type PriceSeriesRow } from './priceStore';
 
 /**
@@ -118,11 +119,20 @@ export async function storeWeeks(
   today: ISODate,
   from?: ISODate,
   exchange?: string,
+  todayNY?: ISODate,
 ): Promise<WeeklyRows> {
   const key = seriesKey(symbol, adjust, exchange);
   const stored = (await readSeriesMany([key]))[0];
   const rows = [...new Map([...(stored?.rows ?? []), ...fresh])].sort((a, b) => a[0].localeCompare(b[0]));
-  await writeSeries({ key, from: from ?? stored?.from ?? fresh[0]![0], fetchedOn: today, rows });
+  const last = rows.at(-1)?.[0];
+  const closeAt = last && last === fresh.at(-1)?.[0] ? todayNY && endOfDayCloseAt(last, todayNY) : stored?.closeAt;
+  await writeSeries({
+    key,
+    from: from ?? stored?.from ?? fresh[0]![0],
+    fetchedOn: today,
+    rows,
+    ...(closeAt ? { closeAt } : {}),
+  });
   return rows;
 }
 
@@ -228,6 +238,7 @@ export async function weeklyCloses(symbol: string, o: FetchOptions): Promise<Wee
     return stored!.rows;
   }
   let fresh: WeeklyRows;
+  const askedAt = Date.now();
   try {
     fresh = await request(symbol, plan.start, exchange, o);
   } catch (e) {
@@ -239,6 +250,14 @@ export async function weeklyCloses(symbol: string, o: FetchOptions): Promise<Wee
     throw e;
   }
   const rows = stored && plan.start !== o.from ? mergeRows(stored.rows, fresh, plan.start) : fresh;
-  await writeSeries({ key, from: stored && plan.start !== o.from ? stored.from : o.from, fetchedOn: o.today, rows });
+  const last = rows.at(-1)?.[0];
+  const closeAt = last && last === fresh.at(-1)?.[0] ? liveCloseAt(last, askedAt) : stored?.closeAt;
+  await writeSeries({
+    key,
+    from: stored && plan.start !== o.from ? stored.from : o.from,
+    fetchedOn: o.today,
+    rows,
+    ...(closeAt ? { closeAt } : {}),
+  });
   return rows;
 }

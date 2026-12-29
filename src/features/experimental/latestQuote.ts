@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { guardSignal, isOffline } from './fetchGuard';
 import { quoteKey } from './priceKey';
-import { writeSeries } from './priceStore';
+import { hasNewer, readSeries, writeSeries } from './priceStore';
 import { parseResponse, PriceError, slot, TWELVE_DATA_ORIGIN } from './twelveData';
 
 const quoteSchema = z.object({
@@ -66,13 +66,15 @@ export async function refreshQuotes(
         if (exchange && notFound(e)) return request(symbol, undefined, apiKey);
         throw e;
       });
-      await writeSeries({
-        key: quoteKey(symbol),
-        from: q.day,
-        fetchedOn: q.day,
-        rows: [[q.day, q.price]],
-        ...(q.at ? { at: q.at } : {}),
-      });
+      if (!hasNewer(await readSeries(quoteKey(symbol)), q.day, q.at)) {
+        await writeSeries({
+          key: quoteKey(symbol),
+          from: q.day,
+          fetchedOn: q.day,
+          rows: [[q.day, q.price]],
+          ...(q.at ? { at: q.at } : {}),
+        });
+      }
     } catch (e) {
       if (!notFound(e) && symbol !== FX_SYMBOL) throw e;
       missing.push(symbol);

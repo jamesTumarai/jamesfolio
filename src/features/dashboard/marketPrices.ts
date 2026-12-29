@@ -7,14 +7,15 @@ import { closeOn, type MarketPrices, type MarketSeries } from './pnlModel';
 const FX_SYMBOL = 'USD/THB';
 
 const usable = (r: PriceSeriesRow | undefined): MarketSeries | undefined =>
-  r && !r.missing && r.rows.length > 0 ? { rows: r.rows, fetchedOn: r.fetchedOn } : undefined;
+  r && !r.missing && r.rows.length > 0 ? { rows: r.rows, fetchedOn: r.fetchedOn, ...(r.closeAt ? { closeAt: r.closeAt } : {}) } : undefined;
 
 export function withQuote(series: MarketSeries | undefined, quote: PriceSeriesRow | undefined): MarketSeries | undefined {
   const last = quote?.rows.at(-1);
   if (!last) return series;
   const [day, price] = last;
   const weekly = closeOn(series, '9999-12-31');
-  if (weekly && weekly.asOf > day) return series;
+  const closeAt = series?.closeAt;
+  if (weekly && (closeAt && quote?.at ? closeAt >= quote.at : weekly.asOf > day)) return series;
   const monday = mondayOf(day);
   return {
     rows: [...(series?.rows ?? []).filter(([d]) => d < monday), [monday, price]],

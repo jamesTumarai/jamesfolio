@@ -17,7 +17,7 @@ export const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://images.financialmodelingprep.com https://raw.githubusercontent.com",
   "font-src 'self'",
-  "connect-src 'self' https://api.twelvedata.com https://api.massive.com",
+  "connect-src 'self' https://api.twelvedata.com https://api.massive.com https://data.alpaca.markets",
   "form-action 'none'",
   "base-uri 'none'",
   "object-src 'none'",

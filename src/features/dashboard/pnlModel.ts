@@ -109,6 +109,7 @@ export interface MarketSeries {
   /** UTC day of the fetch: the current week's close is only as new as this. */
   fetchedOn: ISODate;
   at?: number;
+  closeAt?: number;
 }
 
 export interface MarketPrices {

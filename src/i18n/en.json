@@ -686,7 +686,7 @@
     "title": "Settings",
     "appearance": "Appearance",
     "privacy": "Privacy",
-    "privacyBody": "Jamesfolio never sends your data anywhere. Its Content-Security-Policy allows only api.twelvedata.com and api.massive.com, used by the Market prices page after you add a key and agree. Everything else is blocked. Check in DevTools → Network.",
+    "privacyBody": "Jamesfolio never sends share counts, amounts or documents anywhere; only ticker names with their exchange, a start date and your API keys can leave, to ask for prices and stock logos. Its Content-Security-Policy allows only api.twelvedata.com, api.massive.com and data.alpaca.markets, used only to get stock prices after you add a key and agree, and logo images from images.financialmodelingprep.com and raw.githubusercontent.com. Everything else is blocked. Check in DevTools → Network.",
     "cspActive": "CSP is active",
     "cspMissing": "No CSP found (development mode)",
     "cspShow": "Show policy",
@@ -1352,9 +1352,9 @@
     },
     "title": "Market prices (beta)",
     "note": {
-      "title": "This page uses the network only to fetch past prices",
+      "title": "This page uses the network only to fetch stock prices",
       "more": "Details",
-      "body": "Sends only your traded tickers, QQQ, SPY, GLD, USD/THB, a start date and your key to Twelve Data for weekly closes. With an optional Massive key, updates fetch the whole US market instead, sending only the date and key."
+      "body": "Sends only your traded tickers and their exchange, QQQ, SPY, GLD, USD/THB, a start date and your key to Twelve Data for weekly closes, and for latest prices when you press Update on the holdings page. With an optional Massive key, updates fetch the whole US market instead, sending only the date and key. With an Alpaca key, the holdings page also sends the tickers you hold and that key to Alpaca for the latest prices while it is open."
     },
     "key": {
       "label": "Twelve Data API key",
@@ -1362,6 +1362,25 @@
       "help": "Your own free key (8 symbols/min, 800/day), kept in this browser only. Get one at"
     },
     "tickerOnly": "The provider doesn't have {{list}} on the exchange named in your notes, so the price is by ticker alone and may be another listing.",
+    "alpaca": {
+      "idLabel": "Alpaca API key ID (optional, paper account keys only)",
+      "help": "Refreshes the latest price of your stocks every 15 seconds while the holdings page is open (IEX exchange prices). Only tickers and the key are sent. The app can reach only Alpaca's price data address, so it cannot place orders. Free key at",
+      "secretLabel": "Alpaca secret key",
+      "secretHelp": "Kept in this browser only.",
+      "paperOnly": "Only paper account keys (starting with PK) are accepted. This key was not saved.",
+      "live": "Live (IEX)",
+      "idle": "No new trades",
+      "error": {
+        "KEY": "Alpaca refused the key",
+        "LIMIT": "Alpaca quota reached; trying again in 5 minutes",
+        "NETWORK": "Could not reach Alpaca",
+        "NOT_FOUND": "Ticker not found",
+        "BAD_RESPONSE": "Alpaca answered in an unknown format",
+        "TIMEOUT": "Alpaca took too long to answer",
+        "OFFLINE": "You are offline",
+        "UNKNOWN": "Could not get prices from Alpaca"
+      }
+    },
     "massive": {
       "label": "Massive API key (optional)",
       "help": "Faster updates: fetches the whole US market one day at a time, sending only the date and key. Used for stored tickers up to 2 years back; the rest uses Twelve Data. Free key at",
@@ -1384,7 +1403,7 @@
       "showKey": "Show key",
       "hideKey": "Hide key"
     },
-    "consent": "I agree to send about {{n}} tickers to Twelve Data for past prices (and only dates to Massive, if its key is set)",
+    "consent": "I agree to send about {{n}} tickers to Twelve Data for past prices (and only dates to Massive, or the tickers you hold to Alpaca, if their keys are set)",
     "run": "Fetch prices and draw",
     "update": "Update prices",
     "upToDate": "Prices up to date",
