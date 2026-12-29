@@ -29,6 +29,7 @@ const SettingsPage = lazyPage(load.loadSettings, (m) => m.SettingsPage);
 const DividendsPage = lazyPage(load.loadDividends, (m) => m.DividendsPage);
 const RebalancePage = lazyPage(load.loadRebalance, (m) => m.RebalancePage);
 const SimulatorPage = lazyPage(load.loadSimulator, (m) => m.SimulatorPage);
+const InsurancePage = lazyPage(load.loadInsurance, (m) => m.InsurancePage);
 const GoalsPage = lazyPage(load.loadGoals, (m) => m.GoalsPage);
 const RecapPage = lazyPage(load.loadRecap, (m) => m.RecapPage);
 const RiskXRayPage = lazyPage(load.loadRiskXRay, (m) => m.RiskXRayPage);
@@ -100,6 +101,14 @@ const router = createBrowserRouter([
         element: page(
           <NeedsDocuments page="simulator">
             <SimulatorPage />
+          </NeedsDocuments>,
+        ),
+      },
+      {
+        path: 'tools/insurance',
+        element: page(
+          <NeedsDocuments page="insurance">
+            <InsurancePage />
           </NeedsDocuments>,
         ),
       },

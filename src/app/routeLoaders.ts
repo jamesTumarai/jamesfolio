@@ -47,6 +47,7 @@ export const loadSettings = keep(() => import('@/features/settings/SettingsPage'
 export const loadDividends = keep(() => import('@/features/dividends/DividendsPage'));
 export const loadRebalance = keep(() => import('@/features/tools/RebalancePage'));
 export const loadSimulator = keep(() => import('@/features/tools/SimulatorPage'));
+export const loadInsurance = keep(() => import('@/features/tools/InsurancePage'));
 export const loadGoals = keep(() => import('@/features/tools/GoalsPage'));
 export const loadRecap = keep(() => import('@/features/tools/RecapPage'));
 export const loadRiskXRay = keep(() => import('@/features/tools/RiskXRayPage'));
@@ -72,6 +73,7 @@ const BY_PATH: Readonly<Record<string, () => Promise<unknown>>> = {
   '/tools/manual': loadManualEntry,
   '/tools/rebalance': loadRebalance,
   '/tools/simulator': loadSimulator,
+  '/tools/insurance': loadInsurance,
   '/tools/goals': loadGoals,
   '/tools/recap': loadRecap,
   '/tools/risk': loadRiskXRay,

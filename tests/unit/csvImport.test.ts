@@ -25,9 +25,10 @@ describe('csvImport', () => {
     expect(mapping.units).toBe(3);
     expect(mapping.price).toBe(4);
 
-    const { drafts, skipped } = mapCsvRowsToDrafts(table.rows, mapping, 34);
+    const { drafts, dividends, skipped } = mapCsvRowsToDrafts(table.rows, mapping, 34);
     expect(skipped).toBe(0);
-    expect(drafts).toHaveLength(3);
+    expect(drafts).toHaveLength(4);
+    expect(dividends).toHaveLength(1);
     expect(drafts[0]?.symbol).toBe('VOO');
     expect(drafts[2]?.type).toBe('SEL');
   });

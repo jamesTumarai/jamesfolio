@@ -1,3 +1,4 @@
+import { isOtherBroker } from '@/domain/otherBroker';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -46,7 +47,8 @@ export function AnnualCard({ data, year }: { data: TaxData; year: number }) {
   const summaries = useLiveQuery(() => readAnnualSummaries(getDb()));
   if (!summaries) return <div className="h-64 animate-pulse rounded-card bg-muted" aria-busy="true" />;
   const summary = summaries[year];
-  const cmp = compareAnnual(year, summary, listedMovements(data), data.model.dividends);
+  const dimeDividends = data.model.dividends.filter((d) => !isOtherBroker(d.batchId));
+  const cmp = compareAnnual(year, summary, listedMovements(data), dimeDividends);
   const hints = new Map<string, AnnualLine>();
   for (const l of cmp.lines) {
     if ((l.status === 'dimeMore' || l.status === 'recordsMore') && !hints.has(GROUP[l.field]))

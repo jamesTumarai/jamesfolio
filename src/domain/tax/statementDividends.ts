@@ -1,3 +1,4 @@
+import { isOtherBroker } from '../otherBroker';
 import Decimal from 'decimal.js';
 import { D } from '@/domain/decimal';
 import type { DecStr, ISODate, StatementSummary } from '../types';
@@ -56,7 +57,7 @@ export function dividendsFromStatements(
       warnings.push({ kind: 'DECREASE', asOf: p.asOf, fromUSD: prevTotal.toFixed(), toUSD: total.toFixed() });
     } else if (rise.gt(0)) {
       const entered = manual
-        .filter((d) => d.source !== 'STATEMENT' && d.payDate > prevDate && d.payDate <= p.asOf)
+        .filter((d) => d.source !== 'STATEMENT' && !isOtherBroker(d.batchId) && d.payDate > prevDate && d.payDate <= p.asOf)
         .reduce((s, d) => s.plus(d.grossUSD), new D(0));
       covered = covered.plus(D.min(entered, rise));
       const gross = D.max(0, rise.minus(entered)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);

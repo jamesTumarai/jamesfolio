@@ -1,3 +1,4 @@
+import { isBestDate, isOtherBroker, otherBrokerSymbols } from '../otherBroker';
 import { D, type Dec, ZERO, str } from '@/domain/decimal';
 import type { DecStr, ISODate, Transaction } from '../types';
 import { runLedger, type LedgerResult, type Split } from '../lots';
@@ -154,6 +155,7 @@ function yearsOf(input: TaxModelInput, allocation: AllocatorResult, saleDates: r
  */
 export function buildTaxModel(input: TaxModelInput, memo?: Map<string, unknown>): TaxModel {
   const offshore = input.transactions.filter((t) => !t.excludedReason && t.market === 'OFFSHORE');
+  const dimeOnly = offshore.filter((t) => !isOtherBroker(t.documentId));
   // M9: splits and ticker changes the notes never mention, from the monthly statements (corporateActions.ts).
   const ignored = input.settings.ignoredCorporateActions ?? [];
   const actionsKey = `actions:${ignored.join(',')}`;
@@ -163,17 +165,20 @@ export function buildTaxModel(input: TaxModelInput, memo?: Map<string, unknown>)
   memo?.set(actionsKey, adjusted);
   const extra = input.extraSplits ?? [];
   const mergedSplits: Split[] = [...adjusted.splits];
+  const exactDateFor = otherBrokerSymbols(adjusted.transactions);
   const dayNum = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
   for (const s of extra) {
     const ratio = new D(s.to).div(s.from).toFixed();
     const t = dayNum(s.date);
-    const dup = mergedSplits.some(
+    const dup = mergedSplits.findIndex(
       (d) =>
         d.symbol.toUpperCase() === s.symbol.toUpperCase() &&
         Math.abs(dayNum(d.date) - t) <= 35 &&
         new D(d.ratio).minus(ratio).abs().lte(0.01),
     );
-    if (!dup) mergedSplits.push({ market: 'OFFSHORE', symbol: s.symbol.toUpperCase(), date: s.date, ratio });
+    if (dup !== -1) {
+      if (exactDateFor.has(s.symbol.toUpperCase()) && isBestDate(s, extra)) mergedSplits[dup] = { ...mergedSplits[dup]!, date: s.date };
+    } else mergedSplits.push({ market: 'OFFSHORE', symbol: s.symbol.toUpperCase(), date: s.date, ratio });
   }
   const splitSig = extra.map((s) => `${s.symbol}:${s.date}:${s.from}:${s.to}`).join(';');
   const ledgerKey = `ledger:${input.settings.costMethod}:${ignored.join(',')}:${splitSig}`;
@@ -189,7 +194,7 @@ export function buildTaxModel(input: TaxModelInput, memo?: Map<string, unknown>)
   // Performance audit: depends only on the documents, which the caller's memo is dropped with.
   const deposits =
     (memo?.get('deposits') as ReturnType<typeof movementsFromDeposits> | undefined) ??
-    movementsFromDeposits(input.depositStatements ?? [], offshore);
+    movementsFromDeposits(input.depositStatements ?? [], dimeOnly);
   memo?.set('deposits', deposits);
   const stored = [...input.movements, ...deposits.movements];
   // Principal: the user's own THB→USD transfers when there are any, else estimated from purchases (user feedback).
@@ -299,7 +304,7 @@ export function buildTaxModel(input: TaxModelInput, memo?: Map<string, unknown>)
     if (hit) return hit;
     const c = runCrossChecks({
       statements: input.statements ?? [],
-      transactions: offshore,
+      transactions: dimeOnly,
       movements: stored,
       depositMovements: deposits.movements,
       deposits: deposits.report,

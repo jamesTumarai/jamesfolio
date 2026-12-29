@@ -14,6 +14,7 @@ const TITLE_KEYS: Record<string, string> = {
   'tools/manual': 'nav.manual',
   'tools/rebalance': 'nav.rebalance',
   'tools/simulator': 'nav.simulator',
+  'tools/insurance': 'nav.insurance',
   'tools/goals': 'nav.goals',
   'tools/recap': 'nav.recap',
   'tools/risk': 'nav.risk',

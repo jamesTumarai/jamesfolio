@@ -6,13 +6,13 @@ import { applyCorporateActions, detectCorporateActions, type CorporateAction } f
 import type { StockSplit } from '@/domain/stockSplits';
 import { readAllSplits } from '@/features/transactions/splitStore';
 import { mergeLedgerSplits } from '@/features/tools/applySplits';
+import { otherBrokerSymbols } from '@/domain/otherBroker';
 import { readFxByDate, readTaxRecords, readTaxSettings } from '@/features/tax/taxStore';
 import type { Dividend } from '@/domain/tax/types';
 import { cachedTaxDigest, dashboardTaxDigest, type TaxRecordsInput } from './dashboardTax';
 import { buildDashboard, type DashboardModel } from '@/features/dashboard/model';
-import type { MarketPrices, MarketSeries } from '@/features/dashboard/pnlModel';
-import { exchangeParam, seriesKey } from '@/features/experimental/priceKey';
-import { readSeriesMany } from '@/features/experimental/priceStore';
+import type { MarketPrices } from '@/features/dashboard/pnlModel';
+import { readMarketPrices } from '@/features/dashboard/marketPrices';
 import { sampleDividends, sampleMarket, sampleTransactions } from '@/features/dashboard/sample';
 import { sampleStatements, type SampleStatement } from '@/features/dashboard/sampleStatements';
 import { perfTradesOf } from '@/features/experimental/perfTrades';
@@ -167,42 +167,6 @@ function extraOf(snap: Snapshot, market: Transaction['market'], today: string) {
   return { movements: snap.tax.movements, tax };
 }
 
-// Keys as the Experimental page saves them (twelveData's seriesKey, perfJob's FX_SYMBOL): raw closes, no adjustment.
-const rawKey = (symbol: string) => seriesKey(symbol, 'none');
-const FX_KEY = rawKey('USD/THB');
-
-/**
- * The raw weekly closes the Experimental page saved, for every offshore symbol traded or on a statement (the ticker
- * a position ends up under can differ from the one on the notes). Read on every build: the page may have fetched
- * new ones since. Nothing saved gives undefined, and the Dashboard keeps its offline prices.
- */
-async function marketPrices(snap: Snapshot): Promise<MarketPrices | undefined> {
-  const symbols = new Set<string>();
-  // The exchange of a ticker's newest trade: its series was fetched under that exchange (else ticker alone).
-  const exchange = new Map<string, { date: string; ex: string }>();
-  for (const t of snap.transactions) {
-    if (t.market !== 'OFFSHORE' || !t.symbol) continue;
-    symbols.add(t.symbol);
-    const ex = exchangeParam(t.exchangeMic);
-    if (ex && t.tradeDate >= (exchange.get(t.symbol)?.date ?? '')) exchange.set(t.symbol, { date: t.tradeDate, ex });
-  }
-  for (const d of snap.docs) for (const h of d.statement?.holdings ?? []) symbols.add(h.symbol);
-  if (symbols.size === 0) return undefined;
-  const list = [...symbols];
-  const exKey = (s: string) => seriesKey(s, 'none', exchange.get(s)?.ex);
-  const rows = await readSeriesMany([...list.map(exKey), ...list.map(rawKey), FX_KEY]);
-  const usable = (r: (typeof rows)[number]): MarketSeries | undefined =>
-    r && !r.missing && r.rows.length > 0 ? { rows: r.rows, fetchedOn: r.fetchedOn } : undefined;
-  const stocks: Record<string, MarketSeries> = {};
-  list.forEach((s, i) => {
-    const u = usable(rows[i]) ?? usable(rows[list.length + i]);
-    if (u) stocks[s] = u;
-  });
-  if (Object.keys(stocks).length === 0) return undefined;
-  const fx = usable(rows[list.length * 2]);
-  return fx ? { stocks, fx } : { stocks };
-}
-
 self.onmessage = async (e: MessageEvent<DashToWorker>) => {
   const msg = e.data;
   setVaultKeys(msg.vault ? { record: msg.vault } : null);
@@ -227,7 +191,7 @@ self.onmessage = async (e: MessageEvent<DashToWorker>) => {
         (t) => !t.excludedReason && t.market === 'OFFSHORE' && t.instrument !== 'OPTION',
       );
       const adjusted = applyCorporateActions(offshore, snap.actions);
-      const mergedSplits = mergeLedgerSplits(adjusted.splits, snap.extraSplits);
+      const mergedSplits = mergeLedgerSplits(adjusted.splits, snap.extraSplits, otherBrokerSymbols(adjusted.transactions));
       const trades = perfTradesOf(adjusted.transactions);
       post({
         type: 'perf',
@@ -256,7 +220,7 @@ self.onmessage = async (e: MessageEvent<DashToWorker>) => {
     }
     const memoKey = msg.sample ? 'sample' : 'db';
     const market =
-      msg.filters.market !== 'OFFSHORE' ? undefined : msg.sample ? sample!.market : await marketPrices(snap);
+      msg.filters.market !== 'OFFSHORE' ? undefined : msg.sample ? sample!.market : await readMarketPrices(applyCorporateActions(snap.transactions, snap.actions).transactions, snap.docs);
     const extra = {
       ...(msg.sample ? {} : extraOf(snap, msg.filters.market, msg.today)),
       ...(market ? { market } : {}),
@@ -273,7 +237,7 @@ self.onmessage = async (e: MessageEvent<DashToWorker>) => {
         ? undefined
         : (upTo) => {
             const adj = applyCorporateActions(upTo, snap.actions);
-            return { ...adj, splits: mergeLedgerSplits(adj.splits, snap.extraSplits) };
+            return { ...adj, splits: mergeLedgerSplits(adj.splits, snap.extraSplits, otherBrokerSymbols(adj.transactions)) };
           },
       msg.sample ? sample!.dividends : snap.dividends,
       extra,

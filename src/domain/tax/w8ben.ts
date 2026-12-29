@@ -1,4 +1,5 @@
 import type { ISODate } from '../types';
+import { isOtherBroker } from '../otherBroker';
 import type { Dividend } from './types';
 
 /**
@@ -12,8 +13,8 @@ import type { Dividend } from './types';
 export const NO_TREATY_RATE = 0.25;
 
 /** Dividends withheld at ≈ 30%: "check your W-8BEN status in the Dime app". A ratio, so a plain number is fine. */
-export function dividendsWithoutTreaty<T extends Pick<Dividend, 'grossUSD' | 'whtUSD'>>(dividends: readonly T[]): T[] {
-  return dividends.filter((d) => Number(d.grossUSD) > 0 && Number(d.whtUSD) / Number(d.grossUSD) >= NO_TREATY_RATE);
+export function dividendsWithoutTreaty<T extends Pick<Dividend, 'grossUSD' | 'whtUSD' | 'batchId'>>(dividends: readonly T[]): T[] {
+  return dividends.filter((d) => !isOtherBroker(d.batchId) && Number(d.grossUSD) > 0 && Number(d.whtUSD) / Number(d.grossUSD) >= NO_TREATY_RATE);
 }
 
 /** Today in Bangkok as an ISO date. */

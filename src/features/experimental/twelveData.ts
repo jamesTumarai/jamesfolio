@@ -136,7 +136,7 @@ export async function clearPriceCache(): Promise<void> {
 }
 
 /** The free plan refuses the 9th request in a minute. */
-const slot = perMinuteLimiter(PER_MINUTE);
+export const slot = perMinuteLimiter(PER_MINUTE);
 
 export function parseResponse(body: unknown): WeeklyRows {
   const ok = okSchema.safeParse(body);

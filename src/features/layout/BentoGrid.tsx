@@ -54,7 +54,7 @@ export function BentoGrid({ storageKey, tiles, testId }: BentoGridProps) {
   const gridRef = useRef<HTMLDivElement>(null);
   const layoutKey = layout.tiles.map((x) => `${x.id}:${x.w}:${+x.tall}:${+x.hidden}`).join(',');
   // While dragging, reorder on screen only; the arrangement is saved once, on drop.
-  const { dragId, onPointerDown } = useTileDrag(
+  const { dragId, onPointerDown, onHoldDown } = useTileDrag(
     gridRef,
     layoutKey,
     (id, targetId) => layout.update((ts) => moveTile(ts, id, targetId), false),
@@ -70,6 +70,8 @@ export function BentoGrid({ storageKey, tiles, testId }: BentoGridProps) {
 
   const visible = layout.tiles.filter((x) => !x.hidden);
   const hidden = layout.tiles.filter((x) => x.hidden);
+  const hiddenIds = new Set(hidden.map((x) => x.id));
+  const setAllHidden = (off: boolean) => layout.update((ts) => ts.map((x) => ({ ...x, hidden: off })));
 
   // Automatically expand any lone half-width (w=6) tile that ends up alone on a 12-col row (e.g. when a sibling tile
   // has no data and collapses, or an odd number of w=6 tiles sit above a w=12 chart) so there is never an empty hole.
@@ -138,7 +140,9 @@ export function BentoGrid({ storageKey, tiles, testId }: BentoGridProps) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {editing && <p className="me-auto text-sm text-muted-foreground">{t('layout.hint')}</p>}
+        <p className={cn('me-auto text-sm text-muted-foreground', !editing && 'hidden lg:block')}>
+          {t(editing ? 'layout.hint' : 'layout.holdHint')}
+        </p>
         {editing && (
           <Button variant="ghost" size="sm" onClick={layout.reset} data-testid="bento-reset">
             <RotateCcw className="size-4" aria-hidden /> {t('layout.reset')}
@@ -170,32 +174,44 @@ export function BentoGrid({ storageKey, tiles, testId }: BentoGridProps) {
             exit={{ opacity: 0, height: 0, y: -6 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="overflow-hidden rounded-card border border-dashed bg-muted/40 p-3"
-            aria-label={t('layout.hiddenTitle')}
+            aria-label={t('layout.pickTitle')}
             data-testid="bento-tray"
           >
-            <h2 className="mb-2 text-sm font-medium">{t('layout.hiddenTitle')}</h2>
-            {hidden.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t('layout.hiddenNone')}</p>
-            ) : (
-              <ul className="flex flex-wrap gap-2">
-                {hidden.map((x) => {
-                  const title = byId.get(x.id)?.title ?? x.id;
-                  return (
-                    <li key={x.id}>
-                      <button
-                        type="button"
-                        className="inline-flex h-9 items-center gap-1 rounded-full border bg-card px-3 text-sm shadow-sm hover:border-primary hover:text-primary"
-                        aria-label={t('layout.show', { title })}
-                        onClick={() => layout.update((ts) => updateTile(ts, x.id, { hidden: false }))}
-                        data-testid={`bento-show-${x.id}`}
-                      >
-                        <Plus className="size-4" aria-hidden /> {title}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <h2 className="me-auto text-sm font-medium">
+                {t('layout.pickTitle')}{' '}
+                <span className="num text-muted-foreground" data-testid="bento-count">
+                  {visible.length}/{layout.tiles.length}
+                </span>
+              </h2>
+              <Button variant="ghost" size="sm" onClick={() => setAllHidden(false)} data-testid="bento-show-all">
+                {t('layout.showAll')}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setAllHidden(true)} data-testid="bento-hide-all">
+                {t('layout.hideAll')}
+              </Button>
+            </div>
+            <ul className="flex flex-wrap gap-2">
+              {tiles.map(({ id, title }) => {
+                const off = hiddenIds.has(id);
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      className={cn(
+                        'inline-flex h-9 items-center gap-1 rounded-full border bg-card px-3 text-sm shadow-sm hover:border-primary hover:text-primary',
+                        off ? 'text-muted-foreground' : 'border-primary bg-primary/15 text-primary',
+                      )}
+                      aria-label={t(off ? 'layout.show' : 'layout.hide', { title })}
+                      onClick={() => layout.update((ts) => updateTile(ts, id, { hidden: !off }))}
+                      data-testid={`bento-${off ? 'show' : 'pick'}-${id}`}
+                    >
+                      {off ? <Plus className="size-4" aria-hidden /> : <Check className="size-4" aria-hidden />} {title}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </motion.section>
         )}
       </AnimatePresence>
@@ -227,12 +243,12 @@ export function BentoGrid({ storageKey, tiles, testId }: BentoGridProps) {
                 !editing && 'lg:data-[orphan=1]:col-span-12',
                 // A tile with nothing to show takes no cell (outside edit mode).
                 !editing && '[&:has(>[data-tile-body]:empty)]:hidden',
-                editing && 'relative rounded-card bg-card outline-2 outline-offset-2 outline-border outline-dashed',
+                (editing || dragId === tile.id) && 'relative rounded-card bg-card outline-2 outline-offset-2 outline-border outline-dashed',
                 editing && (dragId ? 'cursor-grabbing' : 'cursor-grab'),
                 // Lifted: floats above the others and follows the pointer (see useTileDrag).
                 dragId === tile.id && 'z-30 shadow-2xl outline-solid outline-primary will-change-transform',
               )}
-              onPointerDown={editing ? (e) => onPointerDown(e, tile.id) : undefined}
+              onPointerDown={(e) => (editing ? onPointerDown : onHoldDown)(e, tile.id)}
             >
               {editing && (
                 <TileChrome
@@ -247,8 +263,8 @@ export function BentoGrid({ storageKey, tiles, testId }: BentoGridProps) {
               )}
               <div
                 data-tile-body
-                className={cn('flex min-h-0 flex-1 flex-col *:flex-1', editing && 'select-none')}
-                inert={editing}
+                className={cn('flex min-h-0 flex-1 flex-col *:flex-1', (editing || dragId) && 'select-none')}
+                inert={editing || !!dragId}
               >
                 <TileContent render={def.render} />
               </div>

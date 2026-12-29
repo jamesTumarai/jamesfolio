@@ -4,6 +4,7 @@ import { CalendarDays, Coins, ExternalLink, Percent, TrendingUp } from 'lucide-r
 import { usePrefs } from '@/app/prefs';
 import { openTickerDrawer } from '@/app/tickerDrawerStore';
 import { usePortfolioData } from '@/features/tools/usePortfolioData';
+import { usesStatementDividends } from '@/domain/otherBroker';
 import { AnimatedSwitch, PageShell, MotionCard } from '@/components/ui/page-motion';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Disclosure } from '@/components/ui/disclosure';
@@ -52,19 +53,18 @@ export function DividendsPage() {
 
   const allItems = useMemo(() => {
     const items: UnifiedDividend[] = [];
-    if (data.dividends.length > 0) {
-      for (const d of data.dividends) {
-        const rate = num(d.fxAtPay) || data.latestFx;
-        items.push({
-          date: d.payDate,
-          symbol: d.symbol || 'OFFSHORE',
-          grossTHB: num(d.grossUSD) * rate,
-          whtTHB: num(d.whtUSD) * rate,
-          netTHB: num(d.netUSD) * rate,
-          source: d.source ?? 'MANUAL',
-        });
-      }
-    } else {
+    for (const d of data.dividends) {
+      const rate = num(d.fxAtPay) || data.latestFx;
+      items.push({
+        date: d.payDate,
+        symbol: d.symbol || 'OFFSHORE',
+        grossTHB: num(d.grossUSD) * rate,
+        whtTHB: num(d.whtUSD) * rate,
+        netTHB: num(d.netUSD) * rate,
+        source: d.source ?? 'MANUAL',
+      });
+    }
+    if (usesStatementDividends(data.dividends)) {
       for (const d of data.statementDividends) {
         items.push({
           date: d.payDate,

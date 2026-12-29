@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import type { DecStr, ISODate, StatementHolding, Transaction } from '../types';
 import { CLOSES, OPENS } from '../lots';
+import { isOtherBroker } from '../otherBroker';
 
 /**
  * M9 cross-check 5 (spec task 12b): shares held at each month end, the monthly statement against the confirmation
@@ -70,7 +71,7 @@ export function holdingsCheck(
   transactions: readonly Transaction[],
 ): HoldingsCheck {
   const trades = transactions
-    .filter((t) => !t.excludedReason && t.market === 'OFFSHORE' && (OPENS.has(t.type) || CLOSES.has(t.type)))
+    .filter((t) => !t.excludedReason && !isOtherBroker(t.documentId) && t.market === 'OFFSHORE' && (OPENS.has(t.type) || CLOSES.has(t.type)))
     .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
   const held = new Map<string, Decimal>();
   let next = 0;

@@ -2,14 +2,14 @@ import { useMemo, useState, type ChangeEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Download, FileSpreadsheet, PenLine, Plus, Trash2, Upload } from 'lucide-react';
 import { usePrefs } from '@/app/prefs';
-import { getRealDb } from '@/db/dexie';
+import { getRealDb, type EmidDB } from '@/db/dexie';
 import { bumpDataRev } from '@/db/dataRev';
 import { usePortfolioData } from './usePortfolioData';
 import { AnimatedSwitch, PageShell, MotionCard } from '@/components/ui/page-motion';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { CustomSelect } from '@/components/ui/select';
 import { TickerLogo } from '@/components/TickerLogo';
-import { formatOptionLabel } from '@/domain/options';
+import { formatOptionLabel, isOptionSymbol } from '@/domain/options';
 import { Button } from '@/components/ui/button';
 import { EChart } from '@/features/dashboard/charts/EChart';
 import { useChartTheme } from '@/features/dashboard/charts/theme';
@@ -17,16 +17,62 @@ import type { ChartOption } from '@/features/dashboard/charts/echarts';
 import { axisLabelFmt, axisStyle, compact, money, shadowTooltip } from '@/features/dashboard/fmt';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
+import type { Transaction } from '@/domain/types';
+import { dividendRecord } from '@/features/tax/taxStore';
+import { CSV_BATCH_PREFIX, isOtherBroker } from '@/domain/otherBroker';
+import { seriesKey } from '@/features/experimental/priceKey';
+import { readSeries } from '@/features/experimental/priceStore';
+import { readAllSplits } from '@/features/transactions/splitStore';
 import {
   buildManualDocument,
   buildManualTransaction,
   CSV_TEMPLATE,
+  dividendRowKey,
+  dropAlreadyImported,
   guessCsvMapping,
   mapCsvRowsToDrafts,
   parseCsv,
+  tradeRowKey,
   type CsvMapping,
   type CsvTable,
 } from './csvImport';
+import {
+  checkWebull,
+  isWebullDoc,
+  isWebullStatement,
+  maybeTwice,
+  rateOn,
+  storedRates,
+  parseWebullStatement,
+  WebullError,
+  webullDocKey,
+  webullErrorText,
+  webullMonths,
+  webullTable,
+  WEBULL_BATCH_PREFIX,
+  type WebullStatement,
+} from './webullStatement';
+
+interface Question {
+  key: string;
+  lines: string[];
+  from: 'form' | 'csv' | 'remove';
+}
+
+async function removeWebull(db: EmidDB) {
+  await db.documents.bulkDelete((await db.documents.toCollection().primaryKeys()).filter(isWebullDoc));
+  await db.transactions.filter((t) => isWebullDoc(t.documentId)).delete();
+}
+
+async function removeRows(db: EmidDB, ids: readonly string[]) {
+  const gone = new Set(ids);
+  const rows = (await db.transactions.bulkGet([...ids])).filter((t) => !!t);
+  for (const docId of new Set(rows.map((t) => t.documentId))) {
+    const doc = await db.documents.get(docId);
+    if (doc) await db.documents.put({ ...doc, parsedRows: (doc.parsedRows ?? []).filter((t) => !gone.has(t.id)) });
+  }
+  await db.transactions.bulkDelete([...ids]);
+}
 
 type Mode = 'manual' | 'csv';
 
@@ -54,7 +100,11 @@ export function ManualEntryPage() {
   const [csvName, setCsvName] = useState('');
   const [csvTable, setCsvTable] = useState<CsvTable | null>(null);
   const [mapping, setMapping] = useState<CsvMapping | null>(null);
-  const [defaultFx, setDefaultFx] = useState(34);
+  const [webull, setWebull] = useState<WebullStatement[]>([]);
+  const hasWebull = useLiveQuery(async () => webullMonths(await getRealDb().documents.toArray()).length > 0, []);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [typedFx, setDefaultFx] = useState<number | null>(null);
+  const defaultFx = typedFx ?? Number(data.latestFx.toFixed(4));
 
   const manualTxs = useLiveQuery(async () => {
     const all = await getRealDb().transactions.toArray();
@@ -114,7 +164,63 @@ export function ManualEntryPage() {
     };
   }, [manualTxs, theme, th, locale]);
 
-  const submitManual = async () => {
+  const mustAsk = (
+    from: Question['from'],
+    confirmed: string,
+    incoming: readonly Transaction[],
+    hits: readonly Transaction[],
+    lines: readonly string[],
+  ) => {
+    if (hits.length === 0 && lines.length === 0) return false;
+    const rows = incoming.map((t) => [t.tradeDate, t.symbol, t.type, t.units, t.unitPrice, t.impliedFx].join('|'));
+    const same = hits.map((t) => [t.tradeDate, t.symbol, t.type, t.units, t.unitPrice].join('|'));
+    const key = JSON.stringify([from, rows, same, lines]);
+    if (key === confirmed) return false;
+    const named = hits.map((t) => `${t.symbol} ${t.tradeDate} ${t.type} ${t.units}`).join(', ');
+    const repeat = th ? `อาจซ้ำกับไฟล์ Webull: ${named}` : `May already be in the Webull files: ${named}`;
+    setQuestion({ key, from, lines: [...(hits.length > 0 ? [repeat] : []), ...lines] });
+    return true;
+  };
+
+  const deleteWebull = async () => {
+    const db = getRealDb();
+    try {
+      await db.transaction('rw', db.documents, db.transactions, () => removeWebull(db));
+      await bumpDataRev(db);
+    } catch {
+      toast.error(th ? 'ลบไม่สำเร็จ ลองใหม่อีกครั้ง' : 'Could not remove; try again');
+      return;
+    }
+    setQuestion(null);
+    toast.info(th ? 'ลบข้อมูล Webull ทั้งชุดแล้ว' : 'Webull data removed');
+  };
+
+  const answer = () => {
+    if (!question) return;
+    if (question.from === 'remove') void deleteWebull();
+    else if (question.from === 'form') void submitManual(question.key);
+    else void importCsv(question.key);
+  };
+
+  const questionBox = (...from: Question['from'][]) =>
+    question &&
+    from.includes(question.from) && (
+      <div className="space-y-2 rounded-2xl border border-amber-500/30 bg-amber-500/[0.05] px-4 py-3 text-xs" data-testid="import-question">
+        {question.lines.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" className="rounded-full" onClick={() => setQuestion(null)}>
+            {th ? 'ยกเลิก' : 'Cancel'}
+          </Button>
+          <Button size="sm" className="rounded-full" disabled={saving} onClick={answer} data-testid="import-confirm">
+            {question.from === 'remove' ? (th ? 'ลบทั้งชุด' : 'Remove all') : th ? 'ตรวจแล้ว บันทึกต่อ' : 'Checked, save anyway'}
+          </Button>
+        </div>
+      </div>
+    );
+
+  const submitManual = async (confirmed = '') => {
     const sym = symbol.trim().toUpperCase();
     const u = Number(units);
     const p = Number(unitPrice);
@@ -142,6 +248,8 @@ export function ManualEntryPage() {
         docId,
         0,
       );
+      const hits = maybeTwice([tx], await db.transactions.toArray(), webullMonths(await db.documents.toArray()));
+      if (mustAsk('form', confirmed, [tx], hits, [])) return;
       await db.transaction('rw', db.documents, db.transactions, async () => {
         const existing = await db.documents.get(docId);
         if (!existing) {
@@ -152,6 +260,7 @@ export function ManualEntryPage() {
         await db.transactions.put(tx);
       });
       await bumpDataRev(db);
+      setQuestion(null);
       setSymbol('');
       setUnits('');
       setUnitPrice('');
@@ -165,23 +274,50 @@ export function ManualEntryPage() {
 
   const deleteManualTx = async (id: string) => {
     const db = getRealDb();
-    await db.transactions.delete(id);
+    await db.transaction('rw', db.documents, db.transactions, () => removeRows(db, [id]));
     await bumpDataRev(db);
     toast.info(th ? 'ลบรายการที่บันทึกเองแล้ว' : 'Deleted manual transaction');
   };
 
   const onCsvFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    const parsed = parseCsv(text);
-    if (parsed.headers.length === 0 || parsed.rows.length === 0) {
+    const files = [...(e.target.files ?? [])];
+    e.target.value = '';
+    if (files.length === 0) return;
+    setCsvTable(null);
+    setMapping(null);
+    setCsvName('');
+    setWebull([]);
+    setQuestion(null);
+    const tables = await Promise.all(files.map(async (f) => parseCsv(await f.text()))).catch(() => null);
+    if (!tables) {
+      toast.error(th ? 'เปิดไฟล์นี้ไม่ได้' : 'This file cannot be read');
+      return;
+    }
+    let table = tables[0]!;
+    let statements: WebullStatement[] = [];
+    if (tables.some(isWebullStatement)) {
+      try {
+        statements = tables.map(parseWebullStatement);
+        const rates = await readSeries(seriesKey('USD/THB', 'none'));
+        const before = storedRates(await getRealDb().transactions.toArray());
+        table = webullTable(statements, (date) => rateOn(rates, before, date));
+      } catch (err) {
+        if (!(err instanceof WebullError)) throw err;
+        toast.error(webullErrorText(err, th));
+        return;
+      }
+    } else if (files.length > 1) {
+      toast.error(th ? 'เลือกทีละไฟล์ (หลายไฟล์ได้เฉพาะ Webull)' : 'Choose one file at a time (several only for Webull)');
+      return;
+    }
+    if (table.headers.length === 0 || table.rows.length === 0) {
       toast.error(th ? 'ไม่พบข้อมูลในไฟล์ CSV นี้' : 'No rows found in this CSV file');
       return;
     }
-    setCsvName(file.name);
-    setCsvTable(parsed);
-    setMapping(guessCsvMapping(parsed.headers));
+    setCsvName(files.map((f) => f.name).join(', '));
+    setCsvTable(table);
+    setWebull(statements);
+    setMapping(guessCsvMapping(table.headers));
   };
 
   const csvPreview = useMemo(() => {
@@ -189,27 +325,80 @@ export function ManualEntryPage() {
     return mapCsvRowsToDrafts(csvTable.rows, mapping, defaultFx);
   }, [csvTable, mapping, defaultFx]);
 
-  const importCsv = async () => {
-    if (!csvPreview || csvPreview.drafts.length === 0) return;
+  const csvCount = (csvPreview?.drafts.length ?? 0) + (csvPreview?.dividends.length ?? 0);
+
+  const importCsv = async (confirmed = '') => {
+    if (!csvPreview || csvCount === 0) return;
     setSaving(true);
+    let saved = false;
     try {
       const db = getRealDb();
-      const docId = `manual_csv_${Date.now()}`;
-      const txs = csvPreview.drafts.map((d, i) => buildManualTransaction(d, docId, i));
-      const doc = buildManualDocument(docId, csvName || 'CSV Import', txs);
-      await db.transaction('rw', db.documents, db.transactions, async () => {
+      const docId = `${webull.length > 0 ? WEBULL_BATCH_PREFIX : CSV_BATCH_PREFIX}${Date.now()}`;
+      const [storedTxs, storedDividends] = await Promise.all([db.transactions.toArray(), db.dividends.toArray()]);
+      const incoming = csvPreview.drafts.map((d, i) => buildManualTransaction(d, docId, i));
+      const months = webullMonths(await db.documents.toArray());
+      if (webull.length > 0) checkWebull(months, await readAllSplits(db), incoming, webull);
+      const txs =
+        webull.length > 0
+          ? incoming
+          : dropAlreadyImported(
+              incoming,
+              storedTxs.filter((t) => isOtherBroker(t.documentId)),
+              tradeRowKey,
+            );
+      const hits = maybeTwice(txs, storedTxs, webull.length > 0 ? webull.map((w) => w.month) : months);
+      const noRate = webull.length > 0 ? (csvTable?.rows.filter((r) => !r[mapping?.fx ?? -1]).length ?? 0) : 0;
+      const rateLine = th
+        ? `${noRate} รายการไม่มีเรตเงินบาทของวันนั้น จะใช้ ${defaultFx} แทน`
+        : `${noRate} rows have no USD/THB rate for their day; ${defaultFx} will be used`;
+      if (mustAsk('csv', confirmed, txs, hits, noRate > 0 ? [rateLine] : [])) return;
+      const dividends = dropAlreadyImported(
+        csvPreview.dividends.map((d, i) =>
+          dividendRecord({ ...d, id: `${docId}_div_${i}`, source: 'CSV_IMPORT', batchId: docId }),
+        ),
+        storedDividends.filter((d) => isOtherBroker(d.batchId)),
+        dividendRowKey,
+      );
+      const added = txs.length + dividends.length;
+      const repeated = csvCount - added;
+      if (added === 0) {
+        toast.info(th ? 'ทุกรายการในไฟล์นี้เคยนำเข้าแล้ว' : 'Every row in this file was imported before');
+        return;
+      }
+      const doc = {
+        ...buildManualDocument(docId, csvName || 'CSV Import', txs),
+        ...(webull.length > 0 ? { docKey: webullDocKey(webull.map((w) => w.month), docId) } : {}),
+      };
+      await db.transaction('rw', db.documents, db.transactions, db.dividends, async () => {
+        if (webull.length > 0) await removeWebull(db);
         await db.documents.put(doc);
         await db.transactions.bulkPut(txs);
+        await db.dividends.bulkPut(dividends);
       });
+      saved = true;
       await bumpDataRev(db);
       toast.success(
         th
-          ? `นำเข้า ${txs.length} รายการจาก ${csvName} เรียบร้อย!`
-          : `Imported ${txs.length} transactions from ${csvName}!`,
+          ? `นำเข้า ${added} รายการจาก ${csvName} เรียบร้อย!${repeated > 0 ? ` (ข้ามรายการซ้ำ ${repeated})` : ''}`
+          : `Imported ${added} rows from ${csvName}!${repeated > 0 ? ` (${repeated} repeated rows skipped)` : ''}`,
       );
       setCsvTable(null);
       setMapping(null);
       setCsvName('');
+      setWebull([]);
+      setQuestion(null);
+    } catch (err) {
+      toast.error(
+        err instanceof WebullError
+          ? webullErrorText(err, th)
+          : saved
+            ? th
+              ? 'นำเข้าแล้ว แต่หน้าจอยังไม่อัปเดต ให้รีเฟรชหน้านี้'
+              : 'Imported, but the page did not refresh; reload it'
+            : th
+              ? 'บันทึกไม่สำเร็จ ยังไม่ได้นำเข้าอะไร'
+              : 'Could not save; nothing was imported',
+      );
     } finally {
       setSaving(false);
     }
@@ -364,7 +553,13 @@ export function ManualEntryPage() {
 
               <label className="space-y-1 text-xs">
                 <span className="text-muted-foreground">
-                  {th ? `ราคาต่อหุ้น (${market === 'TH' ? '฿' : '$'})` : `Price per Share (${market === 'TH' ? 'THB' : 'USD'})`}
+                  {isOptionSymbol(symbol)
+                    ? th
+                      ? 'ราคาต่อสัญญา ($, = ราคาต่อหุ้น × 100)'
+                      : 'Price per Contract (USD, = per share × 100)'
+                    : th
+                      ? `ราคาต่อหุ้น (${market === 'TH' ? '฿' : '$'})`
+                      : `Price per Share (${market === 'TH' ? 'THB' : 'USD'})`}
                 </span>
                 <input
                   type="number"
@@ -440,6 +635,7 @@ export function ManualEntryPage() {
                 {th ? 'บันทึกลงพอร์ต' : 'Save Transaction'}
               </Button>
             </div>
+            {questionBox('form')}
           </MotionCard>
 
           <MotionCard delay={0.08} className="space-y-4 p-5">
@@ -520,13 +716,31 @@ export function ManualEntryPage() {
               {csvName || (th ? 'คลิกเพื่อเลือกไฟล์ .csv จากเครื่อง' : 'Click to choose a .csv file')}
             </span>
             <span className="text-xs text-muted-foreground">
-              {th ? 'รองรับ IBKR, Webull, InnovestX, Streaming หรือไฟล์ Excel ที่บันทึกเป็น CSV' : 'Works with IBKR, Webull, InnovestX, Streaming & spreadsheets'}
+              {th ? 'รองรับ IBKR, Webull, InnovestX, Streaming หรือไฟล์ Excel ที่บันทึกเป็น CSV (Webull: เลือก Monthly Statement ทุกเดือนพร้อมกัน)' : 'Works with IBKR, Webull, InnovestX, Streaming & spreadsheets (Webull: choose every Monthly Statement together)'}
             </span>
-            <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => void onCsvFile(e)} />
+            <input type="file" accept=".csv,text/csv" multiple className="sr-only" onChange={(e) => void onCsvFile(e)} />
           </label>
+
+          {hasWebull && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground underline hover:text-danger"
+              onClick={() =>
+                setQuestion({
+                  key: '',
+                  from: 'remove',
+                  lines: [th ? 'ลบรายการที่นำเข้าจาก Webull ทั้งหมดออกจากพอร์ต?' : 'Remove every row imported from Webull?'],
+                })
+              }
+            >
+              {th ? 'ลบข้อมูล Webull ทั้งชุด' : 'Remove Webull data'}
+            </button>
+          )}
+          {questionBox('remove')}
 
           {csvTable && mapping && (
             <>
+              {webull.length === 0 && (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {(
                   [
@@ -551,13 +765,14 @@ export function ManualEntryPage() {
                   </div>
                 ))}
               </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-muted/35 px-4 py-3 text-sm">
                 <div className="flex flex-wrap items-center gap-4">
                   <span className="num font-semibold text-positive" data-unmasked>
                     {th
-                      ? `พร้อมนำเข้า ${csvPreview?.drafts.length ?? 0} รายการ`
-                      : `Ready to import: ${csvPreview?.drafts.length ?? 0} rows`}
+                      ? `พร้อมนำเข้า ${csvCount} รายการ (ปันผล ${csvPreview?.dividends.length ?? 0})`
+                      : `Ready to import: ${csvCount} rows (${csvPreview?.dividends.length ?? 0} dividends)`}
                   </span>
                   {(csvPreview?.skipped ?? 0) > 0 && (
                     <span className="num text-xs text-muted-foreground" data-unmasked>
@@ -570,18 +785,24 @@ export function ManualEntryPage() {
                       type="number"
                       step={0.1}
                       value={defaultFx}
-                      onChange={(e) => setDefaultFx(Number(e.target.value) || 34)}
+                      onChange={(e) => setDefaultFx(Number(e.target.value) || null)}
                       className="num h-8 w-20 rounded-lg border bg-background px-2 text-xs text-foreground"
                     />
                   </label>
                 </div>
-                <Button disabled={saving || !csvPreview?.drafts.length} onClick={() => void importCsv()} className="rounded-full px-5">
+                <Button
+                  disabled={saving || csvCount === 0 || question?.from === 'csv'}
+                  onClick={() => void importCsv()}
+                  className="rounded-full px-5"
+                >
                   <Plus className="size-4" aria-hidden />
                   {th
-                    ? `นำเข้า ${csvPreview?.drafts.length ?? 0} รายการลงพอร์ต`
-                    : `Import ${csvPreview?.drafts.length ?? 0} Rows`}
+                    ? `นำเข้า ${csvCount} รายการลงพอร์ต`
+                    : `Import ${csvCount} Rows`}
                 </Button>
               </div>
+
+              {questionBox('csv')}
 
               {csvPreview && csvPreview.drafts.length > 0 && (
                 <div className="overflow-x-auto rounded-xl border">
@@ -597,13 +818,13 @@ export function ManualEntryPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/50">
-                      {csvPreview.drafts.slice(0, 8).map((d, i) => (
+                      {csvPreview.drafts.slice(0, webull.length > 0 ? undefined : 8).map((d, i) => (
                         <tr key={i}>
                           <td className="px-3 py-2">{d.tradeDate}</td>
                           <td className="px-3 py-2 font-bold">
                             <span className="inline-flex items-center gap-1.5">
                               <TickerLogo symbol={d.symbol} size="xs" />
-                              <span>{d.symbol}</span>
+                              <span>{formatOptionLabel(d.symbol, true)}</span>
                             </span>
                           </td>
                           <td className="px-3 py-2">
@@ -613,7 +834,10 @@ export function ManualEntryPage() {
                           </td>
                           <td className="num px-3 py-2 text-right">{d.units}</td>
                           <td className="num px-3 py-2 text-right">{d.unitPrice}</td>
-                          <td className="px-3 py-2 text-right">{d.currency}</td>
+                          <td className="px-3 py-2 text-right">
+                            {d.currency}
+                            {d.currency === 'USD' && ` @ ${d.fx.toFixed(2)}`}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

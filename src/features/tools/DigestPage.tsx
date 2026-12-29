@@ -3,6 +3,7 @@ import { ArrowLeftRight, CalendarCheck2, ChevronLeft, ChevronRight, Coins, Shopp
 import { usePrefs } from '@/app/prefs';
 import { openTickerDrawer } from '@/app/tickerDrawerStore';
 import { usePortfolioData } from './usePortfolioData';
+import { usesStatementDividends } from '@/domain/otherBroker';
 import { AnimatedSwitch, PageShell, MotionCard } from '@/components/ui/page-motion';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { TickerLogo } from '@/components/TickerLogo';
@@ -95,7 +96,7 @@ export function DigestPage() {
       data.thaiDividends
         .filter((d) => d.payDate.startsWith(month))
         .reduce((s, d) => s + (n(d.grossTHB) - n(d.whtTHB)), 0) +
-      (data.dividends.length === 0
+      (usesStatementDividends(data.dividends)
         ? data.statementDividends
             .filter((d) => d.payDate.startsWith(month))
             .reduce((s, d) => s + d.netUSD * d.fx, 0)

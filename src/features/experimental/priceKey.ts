@@ -7,6 +7,8 @@
 export const seriesKey = (symbol: string, adjust: 'none' | 'splits', exchange?: string): string =>
   exchange ? `${symbol}|${adjust}|${exchange}` : `${symbol}|${adjust}`;
 
+export const quoteKey = (symbol: string): string => `${symbol}|quote`;
+
 /**
  * Twelve Data's `exchange` for a Dime MIC. `mic_code=XNAS` is refused (its Nasdaq MICs are the segments XNGS and
  * XNMS), while `exchange=NASDAQ` and `exchange=NYSE` (also NYSE Arca) and `exchange=CBOE` (Cboe BZX, Dime's BATS) were checked to work. Only seen-working MICs

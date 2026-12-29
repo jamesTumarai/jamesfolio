@@ -108,6 +108,7 @@ export interface MarketSeries {
   rows: readonly (readonly [ISODate, number])[];
   /** UTC day of the fetch: the current week's close is only as new as this. */
   fetchedOn: ISODate;
+  at?: number;
 }
 
 export interface MarketPrices {
@@ -137,7 +138,7 @@ const days = (from: ISODate, to: ISODate) =>
 const ratio = (a: number, b: number): number | null => (b > 0 ? a / b : null);
 
 /** The latest statement on or before `asOf` that lists holdings. */
-function latestStatement(docs: PnlInput['docs'], asOf: ISODate) {
+export function latestStatement(docs: PnlInput['docs'], asOf: ISODate) {
   let best: NonNullable<StatementDoc['statement']> | null = null;
   for (const d of docs) {
     const s = d.statement;
@@ -182,6 +183,20 @@ function sellPoints(matches: readonly RealizedMatch[], thb: boolean, from?: ISOD
   });
 }
 
+export function pickFx(
+  statement: ReturnType<typeof latestStatement>,
+  series: MarketSeries | undefined,
+  positions: LedgerResult['positions'],
+  asOf: ISODate,
+): string | undefined {
+  const lastTrade = positions.reduce((m, x) => (x.lastTradeDate > m ? x.lastTradeDate : m), '');
+  const statementFx = statement?.fxBot && statement.asOf >= lastTrade ? statement.fxBot : undefined;
+  const marketFx = closeOn(series, asOf);
+  return marketFx && marketFx.asOf >= lastTrade && (!statementFx || marketFx.asOf > statement!.asOf)
+    ? String(marketFx.price)
+    : statementFx;
+}
+
 export function buildPnl(p: PnlInput): PnlModel {
   const thb = p.currency === 'THB';
   const statement = latestStatement(p.docs, p.asOf);
@@ -203,13 +218,7 @@ export function buildPnl(p: PnlInput): PnlModel {
       marketPrices[pos.symbol] = { price: String(c.price), asOf: c.asOf };
     }
   }
-  const lastTrade = p.ledger.positions.reduce((m, x) => (x.lastTradeDate > m ? x.lastTradeDate : m), '');
-  const statementFx = statement?.fxBot && statement.asOf >= lastTrade ? statement.fxBot : undefined;
-  const marketFx = closeOn(p.market?.fx, p.asOf);
-  const fxNow =
-    marketFx && marketFx.asOf >= lastTrade && (!statementFx || marketFx.asOf > statement!.asOf)
-      ? String(marketFx.price)
-      : statementFx;
+  const fxNow = pickFx(statement, p.market?.fx, p.ledger.positions, p.asOf);
   // Expired worthless US options (expiry < asOf) have 0 market value instead of carrying stale purchase price.
   const expiredOptionPrices: Record<string, string> = {};
   for (const pos of p.ledger.positions) {
