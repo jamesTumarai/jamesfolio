@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
-import { motion, useScroll, useSpring } from 'motion/react';
+import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import {
   Compass,
@@ -33,6 +33,7 @@ import { CommandPalette } from '@/components/CommandPalette';
 import { TickerDrawer } from '@/components/TickerDrawer';
 import { GlobalDropOverlay } from '@/components/GlobalDropOverlay';
 import { ToastViewport } from '@/components/ui/toast';
+import { useGlobalNumberMask } from '@/lib/domMask';
 
 // Loaded on first use: most visits never open the tour.
 const TourOverlay = lazy(() => import('@/features/tour/TourOverlay'));
@@ -48,8 +49,7 @@ export function Layout() {
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
-  const { scrollYProgress } = useScroll();
-  const scrollScaleX = useSpring(scrollYProgress, { stiffness: 260, damping: 32, restDelta: 0.001 });
+  useGlobalNumberMask(mask);
   useRouteChrome(mainRef);
   useEffect(() => initPwa((fn) => setUpdate(() => fn)), []);
   // Fetch the main pages' code ahead of time, so the first tap on a tab doesn't wait for the network (phones have no
@@ -86,10 +86,6 @@ export function Layout() {
         {t('app.skip')}
       </a>
       <header className="sticky top-0 z-30 border-b border-border/75 bg-background/90 backdrop-blur-md">
-        <motion.div
-          style={{ scaleX: scrollScaleX }}
-          className="pointer-events-none absolute top-0 right-0 left-0 h-[2px] origin-left bg-primary/80"
-        />
         <div className="mx-auto flex h-15 max-w-[1440px] items-center gap-3 px-4 max-sm:gap-2">
           {importing ? (
             <span
@@ -229,7 +225,7 @@ export function Layout() {
         </motion.div>
       </main>
       {/* Bottom-right stack: the "new version" card, then the price-fetch pill (when running). */}
-      <div className="pointer-events-none fixed right-4 bottom-20 left-4 z-40 flex flex-col items-end gap-2 md:bottom-4">
+      <div className="pointer-events-none fixed right-4 bottom-20 left-4 z-40 flex flex-col items-end gap-2 lg:bottom-4">
         {update && !updateDismissed && <UpdatePrompt update={update} onDismiss={() => setUpdateDismissed(true)} />}
         <OfflinePill />
         <PerfJobPill />
@@ -251,7 +247,7 @@ export function Layout() {
         </Suspense>
       )}
       {/* Extra bottom room on phones so the bottom nav doesn't cover the disclaimer. */}
-      <footer className="border-t px-4 pt-4 pb-24 text-center text-xs text-muted-foreground md:pb-4">
+      <footer className="border-t px-4 pt-4 pb-24 text-center text-xs text-muted-foreground lg:pb-4">
         {t('app.disclaimer')} ·{' '}
         <NavLink to="/legal" className="underline underline-offset-2 hover:text-foreground" data-testid="legal-link">
           {t('app.legal')}

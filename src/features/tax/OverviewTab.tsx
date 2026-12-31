@@ -222,7 +222,6 @@ export function MarginalChart({ result }: { result: TaxYearResult }) {
           label={t('tax.chart.title')}
           theme={theme}
           testId="tax-marginal-chart"
-          blurWhenMasked
         />
       )}
     </ChartCard>

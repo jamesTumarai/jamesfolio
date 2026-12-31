@@ -308,7 +308,7 @@ export function DesktopNav({ importing, toDecide, onDemo, demoChip, importingLab
     <nav
       ref={navRef}
       aria-label={locale === 'th' ? 'เมนูหลัก' : 'Main navigation'}
-      className="relative ml-3 hidden items-center gap-1 md:flex"
+      className="relative ml-2 hidden shrink-0 items-center gap-0.5 lg:flex xl:ml-3 xl:gap-1"
     >
       {NAV_GROUPS.map((group) => {
         const active = isGroupActive(group, pathname);
@@ -324,7 +324,7 @@ export function DesktopNav({ importing, toDecide, onDemo, demoChip, importingLab
                 role="link"
                 aria-disabled="true"
                 title={importingLabel}
-                className="flex h-10 cursor-not-allowed items-center gap-2 rounded-xl px-3.5 text-sm text-muted-foreground/60"
+                className="flex h-10 cursor-not-allowed items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-[13px] text-muted-foreground/60 xl:gap-2 xl:px-3.5 xl:text-sm"
               >
                 <GroupIcon className="size-4" aria-hidden />
                 {label(group)}
@@ -336,13 +336,14 @@ export function DesktopNav({ importing, toDecide, onDemo, demoChip, importingLab
               key={group.id}
               to={group.to}
               end={group.to === '/'}
-              onPointerEnter={() => {
+              onPointerEnter={(e) => {
+                if (e.pointerType !== 'mouse') return;
                 setOpenId(null);
                 prefetchRoute(group.to!);
               }}
               className={({ isActive }) =>
                 cn(
-                  'relative flex h-10 items-center gap-2 rounded-2xl px-3.5 text-sm font-semibold transition-colors duration-150',
+                  'relative flex h-10 items-center gap-1.5 whitespace-nowrap rounded-2xl px-2.5 text-[13px] font-semibold transition-colors duration-150 xl:gap-2 xl:px-3.5 xl:text-sm',
                   isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )
               }
@@ -370,8 +371,8 @@ export function DesktopNav({ importing, toDecide, onDemo, demoChip, importingLab
           <div
             key={group.id}
             className="relative"
-            onPointerEnter={() => {
-              if (importing) return;
+            onPointerEnter={(e) => {
+              if (importing || e.pointerType !== 'mouse') return;
               cancelClose();
               if (openId !== group.id) {
                 hoverOpenedAt.current = performance.now();
@@ -379,7 +380,10 @@ export function DesktopNav({ importing, toDecide, onDemo, demoChip, importingLab
               }
               group.items?.forEach((i) => prefetchRoute(i.to));
             }}
-            onPointerLeave={scheduleClose}
+            onPointerLeave={(e) => {
+              if (e.pointerType !== 'mouse') return;
+              scheduleClose();
+            }}
           >
             <button
               type="button"
@@ -387,12 +391,13 @@ export function DesktopNav({ importing, toDecide, onDemo, demoChip, importingLab
               aria-expanded={isOpen}
               aria-haspopup="menu"
               onClick={() => {
-                // Avoid closing a menu that was just opened by pointer hover right before clicking.
+                // Avoid closing a menu that was just opened by mouse hover right before clicking.
                 if (isOpen && performance.now() - hoverOpenedAt.current < 350) return;
+                group.items?.forEach((i) => prefetchRoute(i.to));
                 setOpenId((cur) => (cur === group.id ? null : group.id));
               }}
               className={cn(
-                'relative flex h-10 items-center gap-1.5 rounded-2xl px-3.5 text-sm font-semibold transition-colors duration-150',
+                'relative flex h-10 items-center gap-1.5 whitespace-nowrap rounded-2xl px-2.5 text-[13px] font-semibold transition-colors duration-150 xl:px-3.5 xl:text-sm',
                 importing && 'cursor-not-allowed opacity-60',
                 isOpen || active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
@@ -535,7 +540,7 @@ export function MobileBottomNav({ importing, toDecide, onDemo, demoChip }: NavMe
   const label = (g: { labelTh: string; labelEn: string }) => (locale === 'th' ? g.labelTh : g.labelEn);
 
   return (
-    <div className="md:hidden">
+    <div className="lg:hidden">
       <AnimatePresence>
         {activeGroup?.items && (
           <>

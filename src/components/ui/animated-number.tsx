@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { numbersMasked } from '@/lib/maskState';
+import { usePrefs } from '@/app/prefs';
+import { maskRenderedText } from '@/lib/domMask';
 
 interface AnimatedNumberProps {
   value: number;
@@ -17,6 +18,7 @@ const prefersReduced = () =>
  * Automatically bypasses animation when mask mode is on or prefers-reduced-motion is set.
  */
 export function AnimatedNumber({ value, format, duration = 420, className, testId }: AnimatedNumberProps) {
+  const masked = usePrefs((s) => s.mask);
   const [shown, setShown] = useState(value);
   const fromRef = useRef(value);
   const rafRef = useRef<number | null>(null);
@@ -27,7 +29,7 @@ export function AnimatedNumber({ value, format, duration = 420, className, testI
       !Number.isFinite(value) ||
       !Number.isFinite(startVal) ||
       Math.abs(value - startVal) < 1e-9 ||
-      numbersMasked() ||
+      masked ||
       prefersReduced()
     ) {
       fromRef.current = value;
@@ -54,11 +56,12 @@ export function AnimatedNumber({ value, format, duration = 420, className, testI
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, [value, duration]);
+  }, [value, duration, masked]);
 
+  const rendered = format(shown);
   return (
-    <span className={className} data-testid={testId}>
-      {format(shown)}
+    <span className={className} data-testid={testId} data-mask-text>
+      {masked ? maskRenderedText(rendered) : rendered}
     </span>
   );
 }

@@ -160,19 +160,20 @@ export function RiskXRayPage() {
         trigger: 'item',
       },
       radar: {
-        radius: '66%',
+        radius: '56%',
         center: ['50%', '52%'],
         splitNumber: 4,
-        axisName: { color: theme.muted, fontSize: 11 },
+        axisNameGap: 8,
+        axisName: { color: theme.muted, fontSize: 10.5, lineHeight: 14 },
         splitLine: { lineStyle: { color: theme.border } },
         splitArea: { areaStyle: { color: ['transparent'] } },
         axisLine: { lineStyle: { color: theme.border } },
         indicator: [
           { name: th ? 'การกระจาย (HHI)' : 'Diversification', max: 100 },
-          { name: th ? 'คุมน้ำหนักรายตัว' : 'Single-Stock Cap', max: 100 },
+          { name: th ? 'คุมน้ำหนัก\nรายตัว' : 'Single-Stock\nCap', max: 100 },
           { name: th ? 'สมดุลค่าเงิน' : 'FX Balance', max: 100 },
           { name: th ? 'วินัย DCA' : 'DCA Discipline', max: 100 },
-          { name: th ? 'จำนวนหลักทรัพย์' : 'Breadth', max: 100 },
+          { name: th ? 'จำนวน\nหลักทรัพย์' : 'Breadth', max: 100 },
         ],
       },
       series: [
@@ -518,7 +519,7 @@ export function RiskXRayPage() {
                       </button>
                     )}
                   </div>
-                  <p className="mt-0.5 text-muted-foreground">{a.detail}</p>
+                  <p className="mt-0.5 text-muted-foreground" data-money>{a.detail}</p>
                 </div>
               </div>
             ))}

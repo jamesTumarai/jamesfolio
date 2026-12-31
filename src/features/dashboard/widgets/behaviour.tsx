@@ -42,7 +42,7 @@ export function DbiWidget({ m, theme, locale, phone }: WidgetProps) {
           axisLabel: { show: false },
           pointer: { show: false },
           anchor: { show: false },
-          title: { offsetCenter: [0, '38%'], color: theme.muted, fontSize: 12 },
+          title: { offsetCenter: [0, '38%'], color: theme.muted, fontSize: 12, align: 'center' },
           detail: {
             offsetCenter: [0, '0%'],
             color: theme.fg,
@@ -71,7 +71,7 @@ export function DbiWidget({ m, theme, locale, phone }: WidgetProps) {
         formatter: (p: { data: { value: [number, number]; name: string; date: string } }) =>
           `${tickerTooltipTitle(p.data.name)} · ${p.data.date}<br/>${t('dash.dbi.bought')} ${side(p.data.value[0])}<br/>฿${money(p.data.value[1], locale)}`,
       },
-      grid: { left: 8, right: 16, top: 32, bottom: 34, containLabel: true },
+      grid: { left: 8, right: 32, top: 32, bottom: 34, containLabel: true },
       xAxis: {
         type: 'value',
         name: t('dash.dbi.axis'),
@@ -154,7 +154,7 @@ export function DbiWidget({ m, theme, locale, phone }: WidgetProps) {
       })}
     >
       {(ref) => (
-        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.95fr)_minmax(0,1fr)]">
           <EChart
             option={gauge}
             height={phone ? 180 : 220}
@@ -170,17 +170,20 @@ export function DbiWidget({ m, theme, locale, phone }: WidgetProps) {
             theme={theme}
             testId="chart-dbi-scatter"
           />
-          <div className="md:col-span-2 xl:col-span-1">
-            <p className="mb-1 text-sm font-medium">{t('dash.dbi.leaders')}</p>
-            <ol className="space-y-1 text-sm" data-testid="dbi-leaders">
+          <div className="md:col-span-2 lg:col-span-1">
+            <p className="mb-1.5 text-sm font-medium">{t('dash.dbi.leaders')}</p>
+            <ol
+              className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2 lg:grid-cols-1"
+              data-testid="dbi-leaders"
+            >
               {leaders.map((x, i) => (
                 <li key={x.symbol} className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="num w-4 shrink-0 text-muted-foreground">{i + 1}.</span>
                     <TickerLogo symbol={x.symbol} size="xs" />
-                    <span className="truncate">{formatOptionLabel(x.symbol, true)}</span>
+                    <span className="truncate font-medium">{formatOptionLabel(x.symbol, true)}</span>
                   </span>
-                  <span className="num">
+                  <span className="num shrink-0">
                     {maskCount(x.dbi!.toFixed(0))}{' '}
                     <span className="text-xs text-muted-foreground">({maskCount(x.buys)}×)</span>
                   </span>
