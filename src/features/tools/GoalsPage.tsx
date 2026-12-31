@@ -8,7 +8,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Slider } from '@/components/ui/slider';
 import { Disclosure } from '@/components/ui/disclosure';
 import { EChart } from '@/features/dashboard/charts/EChart';
-import { useChartTheme } from '@/features/dashboard/charts/theme';
+import { useChartTheme, withAlpha } from '@/features/dashboard/charts/theme';
 import type { ChartOption } from '@/features/dashboard/charts/echarts';
 import { axisLabelFmt, axisStyle, compact, money, tooltipStyle } from '@/features/dashboard/fmt';
 import { readPref, writePref } from '@/lib/safeStorage';
@@ -275,8 +275,8 @@ export function GoalsPage() {
                 x2: 0,
                 y2: 1,
                 colorStops: [
-                  { offset: 0, color: `${theme.primary}38` },
-                  { offset: 1, color: `${theme.primary}04` },
+                  { offset: 0, color: withAlpha(theme.primary, 0.22) },
+                  { offset: 1, color: withAlpha(theme.primary, 0.02) },
                 ],
               },
             },
@@ -360,8 +360,8 @@ export function GoalsPage() {
               x2: 0,
               y2: 1,
               colorStops: [
-                { offset: 0, color: `${theme.primary}45` },
-                { offset: 1, color: `${theme.primary}06` },
+                { offset: 0, color: withAlpha(theme.primary, 0.27) },
+                { offset: 1, color: withAlpha(theme.primary, 0.03) },
               ],
             },
           },

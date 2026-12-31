@@ -21,7 +21,7 @@ import { OptionModeControl } from '@/components/OptionModeControl';
 import { TickerLogo } from '@/components/TickerLogo';
 import { tickerYAxisLabel, useLogoVersion } from '@/lib/tickerLogos';
 import { EChart } from '@/features/dashboard/charts/EChart';
-import { useChartTheme } from '@/features/dashboard/charts/theme';
+import { useChartTheme, withAlpha } from '@/features/dashboard/charts/theme';
 import type { ChartOption } from '@/features/dashboard/charts/echarts';
 import { axisLabelFmt, axisStyle, compact, money, shadowTooltip, tooltipStyle } from '@/features/dashboard/fmt';
 import { readPref, writePref } from '@/lib/safeStorage';
@@ -296,7 +296,7 @@ export function RiskXRayPage() {
               name: th ? 'คะแนนสุขภาพพอร์ต' : 'Portfolio Health',
               lineStyle: { color: theme.primary, width: 2.5 },
               itemStyle: { color: theme.primary },
-              areaStyle: { color: `${theme.primary}30` },
+              areaStyle: { color: withAlpha(theme.primary, 0.2) },
             },
           ],
         },
@@ -352,8 +352,8 @@ export function RiskXRayPage() {
               x2: 0,
               y2: 1,
               colorStops: [
-                { offset: 0, color: `${theme.primary}30` },
-                { offset: 1, color: `${theme.primary}02` },
+                { offset: 0, color: withAlpha(theme.primary, 0.2) },
+                { offset: 1, color: withAlpha(theme.primary, 0.02) },
               ],
             },
           },
