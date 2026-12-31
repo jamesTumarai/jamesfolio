@@ -1,8 +1,9 @@
 /// <reference lib="webworker" />
-import * as pdfjs from 'pdfjs-dist';
+import '@/lib/polyfills';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 // Registers globalThis.pdfjsWorker so pdf.js runs its "fake worker" inside this worker: no nested worker and no
-// workerSrc fetch (which connect-src 'none' would block). Concurrency comes from our own worker pool (spec §4.1).
-import 'pdfjs-dist/build/pdf.worker.mjs';
+// workerSrc fetch (which connect-src 'none' would block). Legacy build ensures full iPadOS/Safari compatibility.
+import 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import { extractPages, PasswordSkippedError, type PdfjsLike } from '@/pdf/extract';
 import { parseDocument } from '@/parsers';
 import { sha256Hex } from '@/lib/hash';

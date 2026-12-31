@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { Check, Pencil, Plus, Search, Sparkles, Target, Trash2, X } from 'lucide-react';
+import { Check, Layers, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Target, Trash2, X } from 'lucide-react';
 import { usePrefs } from '@/app/prefs';
 import { openTickerDrawer } from '@/app/tickerDrawerStore';
 import { usePortfolioData } from './usePortfolioData';
@@ -9,6 +9,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { TickerLogo } from '@/components/TickerLogo';
 import { tickerYAxisLabel, useLogoVersion } from '@/lib/tickerLogos';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
 import { EChart } from '@/features/dashboard/charts/EChart';
 import { useChartTheme } from '@/features/dashboard/charts/theme';
 import type { ChartOption } from '@/features/dashboard/charts/echarts';
@@ -46,12 +47,20 @@ export function WatchlistPage() {
   const logoVer = useLogoVersion();
   const [targetPrice, setTargetPrice] = useState('');
   const [refPrice, setRefPrice] = useState('');
+  const [newCurrency, setNewCurrency] = useState<'USD' | 'THB'>('USD');
   const [tag, setTag] = useState('#Core');
   const [note, setNote] = useState('');
   const [query, setQuery] = useState('');
   const [zoneFilter, setZoneFilter] = useState<'all' | 'inZone' | 'waiting'>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<{ target: string; ref: string; tag: string; note: string } | null>(null);
+
+  // Customizable import discount & multi-tranche entry ladder
+  const [importDiscountPct, setImportDiscountPct] = useState<number>(8);
+  const [trancheDrops, setTrancheDrops] = useState<[number, number, number]>([0, 8, 16]);
+  const [trancheWeights, setTrancheWeights] = useState<[number, number, number]>([30, 30, 40]);
+  const [trancheBudgetTHB, setTrancheBudgetTHB] = useState<number>(30000);
+  const [showTranches, setShowTranches] = useState<boolean>(true);
 
   const save = (next: WatchItem[]) => {
     setItems(next);
@@ -106,7 +115,7 @@ export function WatchlistPage() {
       symbol: sym,
       targetPrice: target,
       refPrice: Number(ref.toFixed(2)),
-      currency: existingPos?.currency === 'THB' ? 'THB' : 'USD',
+      currency: existingPos ? (existingPos.currency === 'THB' ? 'THB' : 'USD') : newCurrency,
       tag: tag.trim() || '#Core',
       note: note.trim(),
     };
@@ -126,11 +135,13 @@ export function WatchlistPage() {
       added.push({
         id: `wp_${p.symbol}_${Date.now()}`,
         symbol: p.symbol,
-        targetPrice: Number((p.priceCcy * 0.92).toFixed(2)),
+        targetPrice: Number((p.priceCcy * (1 - importDiscountPct / 100)).toFixed(2)),
         refPrice: Number(p.priceCcy.toFixed(2)),
         currency: p.currency === 'THB' ? 'THB' : 'USD',
         tag: '#BuyTheDip',
-        note: th ? 'ตั้งเป้ารับเพิ่มเมื่อย่อ -8% จากราคาล่าสุด' : 'Target dip entry at -8% from last price',
+        note: th
+          ? `ตั้งเป้ารับเพิ่มเมื่อย่อ -${importDiscountPct}% จากราคาล่าสุด`
+          : `Target dip entry at -${importDiscountPct}% from last price`,
       });
     }
     if (added.length === 0) {
@@ -245,11 +256,108 @@ export function WatchlistPage() {
               : 'Visualize target buy distances, edit targets inline, and jump straight to logging a trade.'}
           </p>
         </div>
-        <Button variant="secondary" size="sm" onClick={importTopHoldings}>
-          <Sparkles className="size-3.5 text-primary" aria-hidden />
-          {th ? 'ดึงหุ้นหลักจากพอร์ต (-8%)' : 'Sync Top Holdings (-8%)'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border/80 bg-card px-3 text-xs">
+            <span className="text-muted-foreground">{th ? 'ส่วนลดดึงพอร์ต' : 'Dip %'}</span>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              step="1"
+              value={importDiscountPct}
+              onChange={(e) => setImportDiscountPct(Math.max(1, Math.min(80, Number(e.target.value) || 8)))}
+              className="num w-10 bg-transparent text-right font-bold outline-none"
+              data-unmasked
+            />
+            <span className="text-muted-foreground">%</span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={importTopHoldings}>
+            <Sparkles className="size-3.5 text-primary" aria-hidden />
+            {th ? `ดึงหุ้นจากพอร์ต (-${importDiscountPct}%)` : `Sync Holdings (-${importDiscountPct}%)`}
+          </Button>
+        </div>
       </div>
+
+      {/* Multi-Tranche Entry Planner Config */}
+      <Disclosure
+        variant="editorial"
+        title={
+          <span className="inline-flex items-center gap-2 text-xs font-semibold">
+            <SlidersHorizontal className="size-3.5 text-primary" aria-hidden />
+            {th
+              ? `แผนทยอยเก็บ 3 ไม้ (ไม้1 −${trancheDrops[0]}% [${trancheWeights[0]}%] · ไม้2 −${trancheDrops[1]}% [${trancheWeights[1]}%] · ไม้3 −${trancheDrops[2]}% [${trancheWeights[2]}%] · งบ ฿${trancheBudgetTHB.toLocaleString()})`
+              : `3-Tranche Entry Ladder (−${trancheDrops[0]}% / −${trancheDrops[1]}% / −${trancheDrops[2]}% · Budget ฿${trancheBudgetTHB.toLocaleString()})`}
+          </span>
+        }
+      >
+        <div className="grid gap-3 pt-2 text-xs sm:grid-cols-2 lg:grid-cols-5">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="space-y-1.5 rounded-xl border border-border/70 bg-background/50 p-2.5">
+              <p className="font-semibold text-foreground">{th ? `ไม้ที่ ${i + 1}` : `Tranche ${i + 1}`}</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="space-y-0.5">
+                  <span className="block text-[10px] text-muted-foreground">{th ? 'ต่ำกว่าเป้า (%)' : 'Below target (%)'}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={80}
+                    step="1"
+                    value={trancheDrops[i]}
+                    onChange={(e) => {
+                      const next: [number, number, number] = [...trancheDrops] as [number, number, number];
+                      next[i] = Math.max(0, Number(e.target.value) || 0);
+                      setTrancheDrops(next);
+                    }}
+                    className="num h-7 w-full rounded border bg-background px-1.5 font-bold"
+                    data-unmasked
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="block text-[10px] text-muted-foreground">{th ? 'สัดส่วนเงิน (%)' : 'Weight (%)'}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="5"
+                    value={trancheWeights[i]}
+                    onChange={(e) => {
+                      const next: [number, number, number] = [...trancheWeights] as [number, number, number];
+                      next[i] = Math.max(0, Number(e.target.value) || 0);
+                      setTrancheWeights(next);
+                    }}
+                    className="num h-7 w-full rounded border bg-background px-1.5 font-bold"
+                    data-unmasked
+                  />
+                </label>
+              </div>
+            </div>
+          ))}
+          <div className="space-y-1.5 rounded-xl border border-border/70 bg-background/50 p-2.5">
+            <p className="font-semibold text-foreground">{th ? 'งบต่อหุ้น 1 ตัว (฿)' : 'Budget / Stock (฿)'}</p>
+            <input
+              type="number"
+              min={0}
+              step="any"
+              value={trancheBudgetTHB}
+              onChange={(e) => setTrancheBudgetTHB(Math.max(0, Number(e.target.value) || 0))}
+              className="num h-8 w-full rounded border bg-background px-2 font-bold"
+            />
+          </div>
+          <div className="flex flex-col justify-center gap-1.5 rounded-xl border border-border/70 bg-background/50 p-2.5">
+            <button
+              type="button"
+              onClick={() => setShowTranches((v) => !v)}
+              className={cn(
+                'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition',
+                showTranches ? 'border-primary bg-primary/15 text-primary' : 'border-border/80 text-muted-foreground',
+              )}
+            >
+              <Layers className="size-3.5" />
+              {showTranches ? (th ? 'แสดงโซน 3 ไม้ในการ์ด' : 'Showing 3 Tranches') : th ? 'ซ่อนโซน 3 ไม้' : 'Hidden'}
+            </button>
+          </div>
+        </div>
+      </Disclosure>
 
       {/* KPI Strip + Target Distance Bar Chart */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)]">
@@ -330,14 +438,23 @@ export function WatchlistPage() {
             placeholder={th ? 'ชื่อหุ้น เช่น AAPL' : 'Ticker e.g. AAPL'}
             className="h-10 rounded-xl border bg-background px-3 text-sm font-semibold"
           />
-          <input
-            type="number"
-            step="any"
-            value={targetPrice}
-            onChange={(e) => setTargetPrice(e.target.value)}
-            placeholder={th ? 'ราคาเป้าหมาย ($)' : 'Target Price ($)'}
-            className="num h-10 rounded-xl border bg-background px-3 text-sm"
-          />
+          <div className="flex gap-1.5">
+            <input
+              type="number"
+              step="any"
+              value={targetPrice}
+              onChange={(e) => setTargetPrice(e.target.value)}
+              placeholder={th ? `ราคาเป้า (${newCurrency})` : `Target (${newCurrency})`}
+              className="num h-10 min-w-0 flex-1 rounded-xl border bg-background px-3 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => setNewCurrency((c) => (c === 'USD' ? 'THB' : 'USD'))}
+              className="h-10 shrink-0 rounded-xl border bg-muted/50 px-2.5 text-xs font-bold hover:bg-muted"
+            >
+              {newCurrency}
+            </button>
+          </div>
           <input
             type="number"
             step="any"
@@ -513,6 +630,36 @@ export function WatchlistPage() {
                       </p>
                     </div>
                   </div>
+
+                  {/* Multi-Tranche 3-Step Entry Strip */}
+                  {showTranches && (
+                    <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                      {[0, 1, 2].map((ti) => {
+                        const px = w.targetPrice * (1 - (trancheDrops[ti] ?? 0) / 100);
+                        const wSum = trancheWeights[0] + trancheWeights[1] + trancheWeights[2] || 100;
+                        const amt = Math.round((trancheBudgetTHB * (trancheWeights[ti] ?? 0)) / wSum);
+                        const hit = w.cur <= px;
+                        return (
+                          <div
+                            key={ti}
+                            className={cn(
+                              'rounded-lg border px-1.5 py-1.5',
+                              hit ? 'border-positive/40 bg-positive/10 text-positive' : 'border-border/60 bg-background/40',
+                            )}
+                          >
+                            <span className="block text-[9px] text-muted-foreground">
+                              {th ? `ไม้ ${ti + 1}` : `T${ti + 1}`} ({trancheWeights[ti]}%)
+                            </span>
+                            <span className="num block font-bold">
+                              {sym}
+                              {px.toLocaleString(locale, { maximumFractionDigits: 2 })}
+                            </span>
+                            <span className="num block text-[9px] text-muted-foreground">฿{amt.toLocaleString(locale)}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Proximity Gauge */}
                   <div className="space-y-1">

@@ -12,9 +12,12 @@ let lib: Promise<Pdfjs> | null = null;
 
 function pdfjs(): Promise<Pdfjs> {
   lib ??= (async () => {
-    const [m, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
+    const [m, worker] = await Promise.all([
+      import('pdfjs-dist/legacy/build/pdf.mjs'),
+      import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
+    ]);
     m.GlobalWorkerOptions.workerSrc = worker.default;
-    return m;
+    return m as unknown as Pdfjs;
   })();
   return lib;
 }

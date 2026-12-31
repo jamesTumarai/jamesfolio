@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import '@/lib/polyfills';
 import { openDb, type EmidDB } from '@/db/dexie';
 import { setVaultKeys } from '@/db/vault';
 import type { Transaction } from '@/domain/types';

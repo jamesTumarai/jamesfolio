@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import '@/lib/polyfills';
 import { openDb } from '@/db/dexie';
 import { setVaultKeys } from '@/db/vault';
 import type { InvoiceCancellation, SourceDocument, Transaction } from '@/domain/types';

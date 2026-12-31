@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { Info, TrendingUp } from 'lucide-react';
+import { Info, Layers, Plus, SlidersHorizontal, Trash2, TrendingUp } from 'lucide-react';
 import { usePrefs } from '@/app/prefs';
 import { openTickerDrawer } from '@/app/tickerDrawerStore';
 import { usePortfolioData } from './usePortfolioData';
@@ -36,6 +36,17 @@ function computeThaiTax(netIncomeTHB: number): number {
 
 type SimChartTab = 'methods' | 'priceCurve' | 'lotCosts';
 
+interface BatchOrder {
+  id: string;
+  symbol: string;
+  units: number;
+  sellPrice: number;
+  fxRate: number;
+  fifoGainTHB: number;
+  proceedsTHB: number;
+  market: string;
+}
+
 export function SimulatorPage() {
   const locale = usePrefs((s) => s.locale);
   const th = locale === 'th';
@@ -49,6 +60,15 @@ export function SimulatorPage() {
   const [fxOverride, setFxOverride] = useState<number | null>(null);
   const [baseNetIncome, setBaseNetIncome] = useState<number>(500000);
   const [chartTab, setChartTab] = useState<SimChartTab>('methods');
+
+  // Fine-grained fee / spread / curve range / specific lot controls
+  const [feePct, setFeePct] = useState<number>(0.16);
+  const [fixedFeeTHB, setFixedFeeTHB] = useState<number>(0);
+  const [fxSpreadPct, setFxSpreadPct] = useState<number>(0);
+  const [curveMinPct, setCurveMinPct] = useState<number>(-30);
+  const [curveMaxPct, setCurveMaxPct] = useState<number>(50);
+  const [customLotUnits, setCustomLotUnits] = useState<Record<string, number>>({});
+  const [batchOrders, setBatchOrders] = useState<BatchOrder[]>([]);
 
   const requested = params.get('symbol')?.toUpperCase() ?? null;
   const pos = useMemo(() => {
@@ -69,14 +89,19 @@ export function SimulatorPage() {
     setSelectedSymbol(sym);
     setSellUnitsOverride(null);
     setSellPriceOverride(null);
+    setCustomLotUnits({});
   };
 
   const sim = useMemo(() => {
     if (!pos || sellUnits <= 0 || sellPrice <= 0) return null;
     const units = Math.min(sellUnits, pos.units);
-    const fx = pos.currency === 'THB' ? 1 : fxRate;
-    const proceedsCcy = units * sellPrice;
-    const proceedsTHB = proceedsCcy * fx;
+    const fx = pos.currency === 'THB' ? 1 : fxRate * (1 - fxSpreadPct / 100);
+    const grossProceedsCcy = units * sellPrice;
+    const grossProceedsTHB = grossProceedsCcy * fx;
+    const totalFeeTHB = grossProceedsTHB * (feePct / 100) + fixedFeeTHB;
+    const totalFeeCcy = fx > 0 ? totalFeeTHB / fx : 0;
+    const proceedsCcy = Math.max(0, grossProceedsCcy - totalFeeCcy);
+    const proceedsTHB = Math.max(0, grossProceedsTHB - totalFeeTHB);
 
     const openLots = data.fifo.lots
       .filter((l) => l.symbol === pos.symbol && Number(l.unitsRemaining) > 1e-9)
@@ -94,7 +119,7 @@ export function SimulatorPage() {
       const frac = avail > 0 ? take / avail : 0;
       const cCcy = Number(lot.costRemainingCcy) * frac;
       const cTHB = Number(lot.costRemainingTHB) * frac;
-      const pTHB = take * sellPrice * fx;
+      const lotProceedsTHB = (take / units) * proceedsTHB;
       fifoCostCcy += cCcy;
       fifoCostTHB += cTHB;
       usedLots.push({
@@ -102,7 +127,7 @@ export function SimulatorPage() {
         units: take,
         unitCostCcy: take > 0 ? cCcy / take : 0,
         costTHB: cTHB,
-        gainTHB: pTHB - cTHB,
+        gainTHB: lotProceedsTHB - cTHB,
       });
       rem -= take;
     }
@@ -138,6 +163,25 @@ export function SimulatorPage() {
     const hifoGainTHB = proceedsTHB - hifoCostTHB;
     const hifoPct = hifoCostCcy > 0 ? (hifoGainCcy / hifoCostCcy) * 100 : 0;
 
+    // Specific-lot custom pick computation
+    let specUnits = 0;
+    let specCostTHB = 0;
+    const pickableLots = openLots.map((lot, idx) => {
+      const key = `${lot.openDate}_${idx}`;
+      const avail = Number(lot.unitsRemaining);
+      const picked = Math.max(0, Math.min(avail, customLotUnits[key] ?? 0));
+      const frac = avail > 0 ? picked / avail : 0;
+      const unitCostCcy = avail > 0 ? Number(lot.costRemainingCcy) / avail : 0;
+      if (picked > 0) {
+        specUnits += picked;
+        specCostTHB += Number(lot.costRemainingTHB) * frac;
+      }
+      return { key, openDate: lot.openDate, avail, picked, unitCostCcy, costTHB: Number(lot.costRemainingTHB) };
+    });
+    const specGrossTHB = specUnits * sellPrice * fx;
+    const specFeeTHB = specUnits > 0 ? specGrossTHB * (feePct / 100) + fixedFeeTHB : 0;
+    const specGainTHB = Math.max(0, specGrossTHB - specFeeTHB) - specCostTHB;
+
     const baseTax = computeThaiTax(baseNetIncome);
     const fifoTax =
       pos.market === 'OFFSHORE' && fifoGainTHB > 0 ? computeThaiTax(baseNetIncome + fifoGainTHB) - baseTax : 0;
@@ -145,13 +189,19 @@ export function SimulatorPage() {
       pos.market === 'OFFSHORE' && avgGainTHB > 0 ? computeThaiTax(baseNetIncome + avgGainTHB) - baseTax : 0;
     const hifoTax =
       pos.market === 'OFFSHORE' && hifoGainTHB > 0 ? computeThaiTax(baseNetIncome + hifoGainTHB) - baseTax : 0;
+    const specTax =
+      pos.market === 'OFFSHORE' && specGainTHB > 0 ? computeThaiTax(baseNetIncome + specGainTHB) - baseTax : 0;
 
-    // Price sensitivity curve (-30% to +50% around current market price)
-    const multipliers = [0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5];
-    const pricePoints = multipliers.map((m) => {
-      const p = pos.priceCcy * m;
-      const proc = units * p * fx;
-      const gFifo = proc - fifoCostTHB;
+    // Dynamic price sensitivity curve spanning curveMinPct .. curveMaxPct
+    const lo = Math.max(-95, Math.min(curveMinPct, curveMaxPct - 5));
+    const hi = Math.max(lo + 5, curveMaxPct);
+    const steps = 8;
+    const pricePoints = Array.from({ length: steps }, (_, i) => {
+      const pctShift = lo + ((hi - lo) * i) / (steps - 1);
+      const p = Math.max(0.01, pos.priceCcy * (1 + pctShift / 100));
+      const rawProc = units * p * fx;
+      const netProc = Math.max(0, rawProc - rawProc * (feePct / 100) - fixedFeeTHB);
+      const gFifo = netProc - fifoCostTHB;
       const taxFifo = pos.market === 'OFFSHORE' && gFifo > 0 ? computeThaiTax(baseNetIncome + gFifo) - baseTax : 0;
       return {
         price: Number(p.toFixed(2)),
@@ -171,6 +221,7 @@ export function SimulatorPage() {
       ccySym: pos.currency === 'THB' ? '฿' : '$',
       proceedsCcy,
       proceedsTHB,
+      totalFeeTHB,
       fifoCostCcy,
       fifoCostTHB,
       fifoGainCcy,
@@ -190,10 +241,47 @@ export function SimulatorPage() {
       hifoTax,
       taxSavedVsFifo: Math.max(0, fifoTax - hifoTax),
       usedLots,
+      pickableLots,
+      specUnits,
+      specGainTHB,
+      specTax,
       pricePoints,
       allOpenLotBars,
     };
-  }, [pos, sellUnits, sellPrice, fxRate, baseNetIncome, data.fifo.lots]);
+  }, [pos, sellUnits, sellPrice, fxRate, fxSpreadPct, feePct, fixedFeeTHB, baseNetIncome, curveMinPct, curveMaxPct, customLotUnits, data.fifo.lots]);
+
+  const batchSummary = useMemo(() => {
+    const totalProceeds = batchOrders.reduce((s, o) => s + o.proceedsTHB, 0);
+    const netGain = batchOrders.reduce((s, o) => s + o.fifoGainTHB, 0);
+    const offshorePositiveGain = batchOrders
+      .filter((o) => o.market === 'OFFSHORE')
+      .reduce((s, o) => s + o.fifoGainTHB, 0);
+    const baseTax = computeThaiTax(baseNetIncome);
+    const combinedTax =
+      offshorePositiveGain > 0 ? computeThaiTax(baseNetIncome + offshorePositiveGain) - baseTax : 0;
+    const naiveTax = batchOrders.reduce((s, o) => {
+      if (o.market !== 'OFFSHORE' || o.fifoGainTHB <= 0) return s;
+      return s + (computeThaiTax(baseNetIncome + o.fifoGainTHB) - baseTax);
+    }, 0);
+    return { totalProceeds, netGain, combinedTax, taxDiff: Math.max(0, naiveTax - combinedTax) };
+  }, [batchOrders, baseNetIncome]);
+
+  const addToBatch = () => {
+    if (!pos || !sim) return;
+    setBatchOrders((prev) => [
+      ...prev,
+      {
+        id: `bo_${Date.now()}`,
+        symbol: pos.symbol,
+        units: sim.units,
+        sellPrice,
+        fxRate,
+        fifoGainTHB: sim.fifoGainTHB,
+        proceedsTHB: sim.proceedsTHB,
+        market: pos.market,
+      },
+    ]);
+  };
 
   const lossLots = useMemo(() => {
     const posMap = new Map(data.positions.map((p) => [p.symbol, p]));
@@ -280,7 +368,7 @@ export function SimulatorPage() {
               silent: true,
               symbol: 'none',
               lineStyle: { color: theme.muted, type: 'dashed', width: 1.2 },
-              label: { position: 'insideEndTop', color: theme.muted, fontSize: 10, formatter: () => th ? 'จุดคุ้มทุน' : 'Breakeven' },
+              label: { position: 'insideEndTop', color: theme.muted, fontSize: 10, formatter: () => (th ? 'จุดคุ้มทุน' : 'Breakeven') },
               data: [{ yAxis: 0 }],
             },
           },
@@ -336,6 +424,15 @@ export function SimulatorPage() {
       };
     }
 
+    const cats = ['FIFO', th ? 'ถัวเฉลี่ย (AVG)' : 'Average', 'HIFO'];
+    const gains = [Math.round(sim.fifoGainTHB), Math.round(sim.avgGainTHB), Math.round(sim.hifoGainTHB)];
+    const taxes = [Math.round(sim.fifoTax), Math.round(sim.avgTax), Math.round(sim.hifoTax)];
+    if (sim.specUnits > 0) {
+      cats.push(th ? 'เลือกล็อตเอง' : 'Specific Lot');
+      gains.push(Math.round(sim.specGainTHB));
+      taxes.push(Math.round(sim.specTax));
+    }
+
     return {
       tooltip: {
         ...shadowTooltip(theme),
@@ -345,7 +442,7 @@ export function SimulatorPage() {
       grid: { left: 10, right: 16, top: 34, bottom: 22, containLabel: true },
       xAxis: {
         type: 'category',
-        data: ['FIFO', th ? 'ถัวเฉลี่ย (AVG)' : 'Average', 'HIFO (Specific-ID)'],
+        data: cats,
         ...axisStyle(theme),
         splitLine: { show: false },
       },
@@ -360,14 +457,14 @@ export function SimulatorPage() {
           type: 'bar',
           barMaxWidth: 30,
           itemStyle: { color: theme.positive, borderRadius: [6, 6, 0, 0] },
-          data: [Math.round(sim.fifoGainTHB), Math.round(sim.avgGainTHB), Math.round(sim.hifoGainTHB)],
+          data: gains,
         },
         {
           name: th ? 'ภาษีไทยส่วนเพิ่ม (THB)' : 'Est. Extra Thai Tax (THB)',
           type: 'bar',
           barMaxWidth: 30,
           itemStyle: { color: theme.accent, borderRadius: [6, 6, 0, 0] },
-          data: [Math.round(sim.fifoTax), Math.round(sim.avgTax), Math.round(sim.hifoTax)],
+          data: taxes,
         },
       ],
     };
@@ -384,8 +481,8 @@ export function SimulatorPage() {
           </h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
             {th
-              ? 'จำลองกำไร-ขาดทุนจากล็อตจริง เทียบวิธีคิดต้นทุน FIFO · ถัวเฉลี่ย · HIFO ดูเส้นกำไรตามราคาขาย และสแกนล็อตติดลบทั้งพอร์ต'
-              : 'Simulate selling from actual open lots, compare FIFO vs Average vs HIFO, inspect price curves, and scan tax-loss lots.'}
+              ? 'ปรับค่าคอม/FX Spread/ช่วงราคาขายเองได้ ติ๊กเลือกล็อตที่จะขายเอง (Specific Lot) และจัดชุดขายหลายตัวพร้อมกันเพื่อวางแผนภาษี'
+              : 'Customize fees & FX spread, pick exact specific lots, adjust price curve range, and simulate multi-ticker batch sells.'}
           </p>
         </div>
         {data.hasOptions && <OptionModeControl />}
@@ -413,7 +510,7 @@ export function SimulatorPage() {
 
       {pos && (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)]">
-          {/* Input Form with Sliders */}
+          {/* Input Form with Sliders + Pro Fee Controls */}
           <MotionCard delay={0.04} className="space-y-4 p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">
@@ -435,9 +532,15 @@ export function SimulatorPage() {
                 min={1}
                 max={100}
                 step={1}
-                onChange={(p) => setSellUnits(Number(((pos.units * p) / 100).toFixed(6)))}
-                label={th ? `สัดส่วนที่จะขาย (ถืออยู่ ${pos.units.toLocaleString(locale, { maximumFractionDigits: 4 })})` : `Portion to Sell (Held ${pos.units.toFixed(4)})`}
-                valueLabel={`${sellPct}%`}
+                inputMin={0.01}
+                inputMax={100}
+                suffix="%"
+                onChange={(p) => setSellUnits(Number(((pos.units * Math.min(100, Math.max(0, p))) / 100).toFixed(6)))}
+                label={
+                  th
+                    ? `สัดส่วนที่จะขาย (ถืออยู่ ${pos.units.toLocaleString(locale, { maximumFractionDigits: 4 })})`
+                    : `Portion to Sell (Held ${pos.units.toFixed(4)})`
+                }
               />
               <input
                 type="number"
@@ -483,7 +586,7 @@ export function SimulatorPage() {
                   <input
                     type="number"
                     min={1}
-                    step={0.1}
+                    step="any"
                     value={fxRate}
                     onChange={(e) => setFxRate(Math.max(1, Number(e.target.value) || 34))}
                     className="num h-10 w-full rounded-xl border bg-background px-3 text-sm font-bold"
@@ -497,19 +600,115 @@ export function SimulatorPage() {
               min={0}
               max={5_000_000}
               step={50_000}
+              inputMin={0}
+              prefix="฿"
               onChange={setBaseNetIncome}
               label={th ? 'เงินได้สุทธิเดิมในไทยปีนี้ (หลังลดหย่อน)' : 'Existing Thai Net Taxable Income'}
-              valueLabel={`฿${baseNetIncome.toLocaleString(locale)}`}
               minLabel="฿0"
               maxLabel="฿5M"
             />
+
+            {/* Pro Fees & Curve Range Drawer */}
+            <Disclosure
+              variant="editorial"
+              title={
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                  <SlidersHorizontal className="size-3.5 text-primary" aria-hidden />
+                  {th
+                    ? `ค่าคอม ${feePct}% · ค่าธรรมเนียมคงที่ ฿${fixedFeeTHB} · FX Spread ${fxSpreadPct}%`
+                    : `Fees ${feePct}% · Fixed ฿${fixedFeeTHB} · FX Spread ${fxSpreadPct}%`}
+                </span>
+              }
+              className="border-b-0"
+            >
+              <div className="space-y-2.5 pt-2 text-xs">
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="space-y-1">
+                    <span className="block text-[11px] text-muted-foreground">{th ? 'ค่าคอม (%)' : 'Fee (%)'}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      step="0.01"
+                      value={feePct}
+                      onChange={(e) => setFeePct(Math.max(0, Number(e.target.value) || 0))}
+                      className="num h-8 w-full rounded-lg border bg-background px-2 font-semibold"
+                      data-unmasked
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="block text-[11px] text-muted-foreground">{th ? 'คงที่ (฿)' : 'Fixed (฿)'}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={fixedFeeTHB}
+                      onChange={(e) => setFixedFeeTHB(Math.max(0, Number(e.target.value) || 0))}
+                      className="num h-8 w-full rounded-lg border bg-background px-2 font-semibold"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="block text-[11px] text-muted-foreground">{th ? 'FX Spread (%)' : 'FX Spread (%)'}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      step="0.05"
+                      value={fxSpreadPct}
+                      onChange={(e) => setFxSpreadPct(Math.max(0, Number(e.target.value) || 0))}
+                      className="num h-8 w-full rounded-lg border bg-background px-2 font-semibold"
+                      data-unmasked
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="block text-[11px] text-muted-foreground">{th ? 'กราฟราคาต่ำสุด (%)' : 'Curve Min (%)'}</span>
+                    <input
+                      type="number"
+                      min={-95}
+                      max={0}
+                      step="5"
+                      value={curveMinPct}
+                      onChange={(e) => setCurveMinPct(Number(e.target.value) || -30)}
+                      className="num h-8 w-full rounded-lg border bg-background px-2 font-semibold"
+                      data-unmasked
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="block text-[11px] text-muted-foreground">{th ? 'กราฟราคาสูงสุด (%)' : 'Curve Max (%)'}</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={500}
+                      step="5"
+                      value={curveMaxPct}
+                      onChange={(e) => setCurveMaxPct(Number(e.target.value) || 50)}
+                      className="num h-8 w-full rounded-lg border bg-background px-2 font-semibold"
+                      data-unmasked
+                    />
+                  </label>
+                </div>
+              </div>
+            </Disclosure>
+
+            {sim && (
+              <button
+                type="button"
+                onClick={addToBatch}
+                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-primary/40 bg-primary/10 text-xs font-semibold text-primary transition hover:bg-primary/18"
+              >
+                <Plus className="size-3.5" />
+                {th ? `เพิ่ม ${pos.symbol} เข้าตะกร้าจำลองขายหลายตัว` : `Add ${pos.symbol} to Multi-Ticker Batch`}
+              </button>
+            )}
 
             <p className="flex items-start gap-2 rounded-xl bg-muted/45 p-3 text-xs text-muted-foreground">
               <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
               <span>
                 {th
-                  ? 'ประมาณการภาษีส่วนเพิ่มตามขั้นบันได ภ.ง.ด.90 (0%–35%) เฉพาะกรณีนำกำไรหุ้นต่างประเทศกลับไทยในปีภาษีเดียวกัน'
-                  : 'Estimates incremental Thai progressive tax (0%–35%) if offshore capital gains are remitted to Thailand in the same tax year.'}
+                  ? 'ประมาณการภาษีส่วนเพิ่มตามขั้นบันได ภ.ง.ด.90 (0%–35%) เฉพาะกรณีนำกำไรหุ้นต่างประเทศกลับไทยในปีภาษีเดียวกัน (หักค่าคอม/Spread ที่ตั้งไว้แล้ว)'
+                  : 'Estimates incremental Thai progressive tax (0%–35%) after fees & FX spread if remitted in the same tax year.'}
               </span>
             </p>
           </MotionCard>
@@ -614,8 +813,8 @@ export function SimulatorPage() {
                           : 'Method Comparison: Gain vs Extra Tax'
                         : chartTab === 'priceCurve'
                           ? th
-                            ? 'เส้นกำไรสุทธิหลังภาษีตามราคาขายสมมติ'
-                            : 'Sell Price Sensitivity (Pre-Tax vs After-Tax)'
+                            ? `เส้นกำไรสุทธิหลังภาษี (${curveMinPct}% ถึง +${curveMaxPct}%)`
+                            : `Price Sensitivity (${curveMinPct}% to +${curveMaxPct}%)`
                           : th
                             ? 'ต้นทุนต่อหุ้นของแต่ละล็อต เทียบราคาขายสมมติ'
                             : 'Open Lot Unit Costs vs Sell Price'}
@@ -631,15 +830,103 @@ export function SimulatorPage() {
                       ]}
                     />
                   </div>
-                  <AnimatedSwitch viewKey={`${chartTab}-${pos.symbol}`}>
-                    <EChart
-                      option={activeChart}
-                      height={250}
-                      label="Simulation Chart"
-                      theme={theme}
-                    />
+                  <AnimatedSwitch viewKey={`${chartTab}-${pos.symbol}-${curveMinPct}-${curveMaxPct}`}>
+                    <EChart option={activeChart} height={250} label="Simulation Chart" theme={theme} />
                   </AnimatedSwitch>
                 </MotionCard>
+
+                {/* Specific Lot Picker */}
+                <Disclosure
+                  variant="editorial"
+                  title={
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                      <span>
+                        {th
+                          ? `เลือกล็อตที่จะขายเอง (Specific Lot Picker · ${sim.pickableLots.length} ล็อต)`
+                          : `Specific Lot Picker (${sim.pickableLots.length} open lots)`}
+                      </span>
+                      {sim.specUnits > 0 && (
+                        <span className="num rounded-full bg-primary/15 px-2 py-0.5 text-[10px] text-primary">
+                          {th ? `เลือกแล้ว ${sim.specUnits.toFixed(4)} หุ้น` : `${sim.specUnits.toFixed(4)} selected`}
+                        </span>
+                      )}
+                    </span>
+                  }
+                >
+                  <div className="space-y-3 pt-1">
+                    {sim.specUnits > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-primary/8 px-3 py-2 text-xs">
+                        <span>
+                          {th ? 'ผลลัพธ์จากล็อตที่เลือกเอง:' : 'Specific-Lot Result:'}{' '}
+                          <b className={cn('num', sim.specGainTHB >= 0 ? 'text-positive' : 'text-negative')}>
+                            {sim.specGainTHB >= 0 ? '+' : '−'}
+                            {fmt(Math.abs(sim.specGainTHB), '฿')}
+                          </b>{' '}
+                          · {th ? 'ภาษีส่วนเพิ่ม' : 'Tax'}: <b className="num text-warn">{fmt(sim.specTax, '฿')}</b>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCustomLotUnits({})}
+                          className="text-[11px] font-semibold text-primary hover:underline"
+                        >
+                          {th ? 'ล้างที่เลือก' : 'Clear'}
+                        </button>
+                      </div>
+                    )}
+                    <div className="max-h-56 overflow-y-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b text-muted-foreground">
+                            <th className="py-1.5 font-medium">{th ? 'วันที่ซื้อ' : 'Buy Date'}</th>
+                            <th className="py-1.5 text-right font-medium">{th ? 'ต้นทุน/หุ้น' : 'Unit Cost'}</th>
+                            <th className="py-1.5 text-right font-medium">{th ? 'คงเหลือ' : 'Avail'}</th>
+                            <th className="py-1.5 text-right font-medium">{th ? 'จำนวนที่จะขาย' : 'Sell Qty'}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/50">
+                          {sim.pickableLots.map((l) => (
+                            <tr key={l.key}>
+                              <td className="py-1.5 font-medium">{l.openDate}</td>
+                              <td className="num py-1.5 text-right">{fmt(l.unitCostCcy, sim.ccySym)}</td>
+                              <td className="num py-1.5 text-right text-muted-foreground">
+                                {l.avail.toLocaleString(locale, { maximumFractionDigits: 4 })}
+                              </td>
+                              <td className="py-1.5 text-right">
+                                <div className="inline-flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={l.avail}
+                                    step="any"
+                                    value={l.picked || ''}
+                                    placeholder="0"
+                                    onChange={(e) => {
+                                      const v = Math.max(0, Math.min(l.avail, Number(e.target.value) || 0));
+                                      setCustomLotUnits((prev) => ({ ...prev, [l.key]: v }));
+                                    }}
+                                    className="num h-7 w-20 rounded border bg-background px-2 text-right text-xs font-semibold"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCustomLotUnits((prev) => ({
+                                        ...prev,
+                                        [l.key]: l.picked >= l.avail ? 0 : l.avail,
+                                      }))
+                                    }
+                                    className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] hover:bg-muted"
+                                  >
+                                    {l.picked >= l.avail ? '0' : 'All'}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </Disclosure>
 
                 {/* Collapsible FIFO Lot Breakdown */}
                 <Disclosure
@@ -685,6 +972,83 @@ export function SimulatorPage() {
         </div>
       )}
 
+      {/* Multi-Ticker Batch Sell / Tax-Loss Netting Basket */}
+      {batchOrders.length > 0 && (
+        <MotionCard delay={0.18} className="space-y-3 border-primary/35 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Layers className="size-4 text-primary" />
+              <h2 className="text-sm font-semibold">
+                {th
+                  ? `ตะกร้าจำลองขายหลายตัวพร้อมกัน (${batchOrders.length} รายการ)`
+                  : `Multi-Ticker Batch Sell Basket (${batchOrders.length} orders)`}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBatchOrders([])}
+              className="text-xs font-medium text-muted-foreground hover:text-negative"
+            >
+              {th ? 'ล้างตะกร้า' : 'Clear Basket'}
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-border/65 bg-background/50 p-3">
+              <p className="text-[11px] text-muted-foreground">{th ? 'เงินสดรับสุทธิรวม' : 'Total Net Proceeds'}</p>
+              <p className="num mt-0.5 text-lg font-extrabold">{fmt(batchSummary.totalProceeds, '฿')}</p>
+            </div>
+            <div className="rounded-xl border border-border/65 bg-background/50 p-3">
+              <p className="text-[11px] text-muted-foreground">{th ? 'กำไร/ขาดทุนสุทธิรวม (Net)' : 'Combined Net Gain/Loss'}</p>
+              <p
+                className={cn(
+                  'num mt-0.5 text-lg font-extrabold',
+                  batchSummary.netGain >= 0 ? 'text-positive' : 'text-negative',
+                )}
+              >
+                {batchSummary.netGain >= 0 ? '+' : '−'}
+                {fmt(Math.abs(batchSummary.netGain), '฿')}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/65 bg-background/50 p-3">
+              <p className="text-[11px] text-muted-foreground">{th ? 'ภาษีไทยรวมทั้งชุด' : 'Combined Extra Thai Tax'}</p>
+              <p className="num mt-0.5 text-lg font-extrabold text-warn">{fmt(batchSummary.combinedTax, '฿')}</p>
+              {batchSummary.taxDiff > 10 && (
+                <p className="num text-[11px] text-positive">
+                  {th ? `ลดภาษีได้ ~${fmt(batchSummary.taxDiff, '฿')}` : `Saves ~${fmt(batchSummary.taxDiff, '฿')}`}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="divide-y divide-border/50 text-xs">
+            {batchOrders.map((o) => (
+              <div key={o.id} className="flex items-center justify-between gap-2 py-2">
+                <div className="flex items-center gap-2">
+                  <TickerLogo symbol={o.symbol} size="xs" />
+                  <span className="font-bold">{o.symbol}</span>
+                  <span className="num text-muted-foreground">
+                    {o.units.toLocaleString(locale, { maximumFractionDigits: 4 })} @ {o.sellPrice}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className={cn('num font-semibold', o.fifoGainTHB >= 0 ? 'text-positive' : 'text-negative')}>
+                    {o.fifoGainTHB >= 0 ? '+' : '−'}
+                    {fmt(Math.abs(o.fifoGainTHB), '฿')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setBatchOrders((prev) => prev.filter((x) => x.id !== o.id))}
+                    className="text-muted-foreground hover:text-negative"
+                    aria-label="Remove order"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </MotionCard>
+      )}
+
       {/* Portfolio-Wide Tax-Loss Harvesting Scanner */}
       <MotionCard delay={0.2} className="space-y-3 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -726,8 +1090,9 @@ export function SimulatorPage() {
                       <button
                         type="button"
                         onClick={() => onSelectSymbol(l.symbol)}
-                        className="hover:text-primary hover:underline"
+                        className="inline-flex items-center gap-1.5 hover:text-primary hover:underline"
                       >
+                        <TickerLogo symbol={l.symbol} size="xs" />
                         {l.symbol}
                       </button>
                     </td>

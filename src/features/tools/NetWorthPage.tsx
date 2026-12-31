@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Camera, Check, Landmark, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Camera, Check, Landmark, Pencil, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { usePrefs } from '@/app/prefs';
 import { usePortfolioData } from './usePortfolioData';
 import { AnimatedSwitch, PageShell, MotionCard } from '@/components/ui/page-motion';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { CustomSelect } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
 import { EChart } from '@/features/dashboard/charts/EChart';
 import { buildCleanDonut } from '@/features/dashboard/charts/donut';
 import { useChartTheme } from '@/features/dashboard/charts/theme';
@@ -17,8 +18,10 @@ import { cn } from '@/lib/cn';
 
 const NETWORTH_KEY = 'jamesfolio.networth.v1';
 const SNAPSHOTS_KEY = 'jamesfolio.networth.snapshots.v1';
+const TARGET_ALLOC_KEY = 'jamesfolio.networth.targets.v1';
 
 type AssetKind = 'cash' | 'gold' | 'fund' | 'crypto' | 'property' | 'debt';
+type AssetUnit = 'THB' | 'USD' | 'GOLD_BAHT';
 type RightChartMode = 'category' | 'history';
 
 interface ManualAsset {
@@ -26,7 +29,19 @@ interface ManualAsset {
   name: string;
   kind: AssetKind;
   amountTHB: number;
+  unit?: AssetUnit;
+  rawQty?: number;
 }
+
+type WealthBucketKey = 'stocks' | 'cash' | 'gold' | 'fund' | 'crypto' | 'property';
+const DEFAULT_WEALTH_TARGETS: Record<WealthBucketKey, number> = {
+  stocks: 55,
+  cash: 15,
+  gold: 10,
+  fund: 15,
+  crypto: 5,
+  property: 0,
+};
 
 interface NetWorthSnapshot {
   date: string;
@@ -59,10 +74,16 @@ export function NetWorthPage() {
 
   const [assets, setAssets] = useState<ManualAsset[]>(() => readPref<ManualAsset[]>(NETWORTH_KEY, DEFAULT_ASSETS));
   const [snapshots, setSnapshots] = useState<NetWorthSnapshot[]>(() => readPref<NetWorthSnapshot[]>(SNAPSHOTS_KEY, []));
+  const [wealthTargets, setWealthTargets] = useState<Record<WealthBucketKey, number>>(() =>
+    readPref<Record<WealthBucketKey, number>>(TARGET_ALLOC_KEY, DEFAULT_WEALTH_TARGETS),
+  );
   const [rightMode, setRightMode] = useState<RightChartMode>('category');
   const [name, setName] = useState('');
   const [kind, setKind] = useState<AssetKind>('cash');
+  const [unit, setUnit] = useState<AssetUnit>('THB');
   const [amount, setAmount] = useState('');
+  const [usdFx, setUsdFx] = useState<number>(() => (data.latestFx > 0 ? Number(data.latestFx.toFixed(2)) : 34));
+  const [goldPerBahtTHB, setGoldPerBahtTHB] = useState<number>(44000);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editVal, setEditVal] = useState('');
 
@@ -71,13 +92,23 @@ export function NetWorthPage() {
     writePref(NETWORTH_KEY, next);
   };
 
+  const toTHB = (a: ManualAsset): number => {
+    if (a.unit === 'USD' && a.rawQty !== undefined) return Math.round(a.rawQty * usdFx);
+    if (a.unit === 'GOLD_BAHT' && a.rawQty !== undefined) return Math.round(a.rawQty * goldPerBahtTHB);
+    return a.amountTHB;
+  };
+
   const addAsset = () => {
-    const val = Number(amount);
-    if (!name.trim() || !(val > 0)) {
+    const raw = Number(amount);
+    if (!name.trim() || !(raw > 0)) {
       toast.error(th ? 'กรุณากรอกชื่อสินทรัพย์และมูลค่า' : 'Please enter asset name and value');
       return;
     }
-    save([{ id: `nw_${Date.now()}`, name: name.trim(), kind, amountTHB: val }, ...assets]);
+    const thbVal = unit === 'USD' ? Math.round(raw * usdFx) : unit === 'GOLD_BAHT' ? Math.round(raw * goldPerBahtTHB) : raw;
+    save([
+      { id: `nw_${Date.now()}`, name: name.trim(), kind, amountTHB: thbVal, unit, rawQty: raw },
+      ...assets,
+    ]);
     setName('');
     setAmount('');
     toast.success(th ? 'เพิ่มรายการเข้า Net Worth แล้ว' : 'Added to Net Worth');
@@ -85,26 +116,37 @@ export function NetWorthPage() {
 
   const summary = useMemo(() => {
     const stocksTHB = Math.round(data.totalValueTHB);
-    const cashTHB = assets.filter((a) => a.kind === 'cash').reduce((s, a) => s + a.amountTHB, 0);
-    const manualAssetsTHB = assets.filter((a) => a.kind !== 'debt').reduce((s, a) => s + a.amountTHB, 0);
-    const debtsTHB = assets.filter((a) => a.kind === 'debt').reduce((s, a) => s + a.amountTHB, 0);
+    const resolved = assets.map((a) => ({ ...a, thb: toTHB(a) }));
+    const cashTHB = resolved.filter((a) => a.kind === 'cash').reduce((s, a) => s + a.thb, 0);
+    const manualAssetsTHB = resolved.filter((a) => a.kind !== 'debt').reduce((s, a) => s + a.thb, 0);
+    const debtsTHB = resolved.filter((a) => a.kind === 'debt').reduce((s, a) => s + a.thb, 0);
     const totalAssets = stocksTHB + manualAssetsTHB;
     const netWorth = totalAssets - debtsTHB;
     const liquidityPct = totalAssets > 0 ? (cashTHB / totalAssets) * 100 : 0;
     const debtRatioPct = totalAssets > 0 ? (debtsTHB / totalAssets) * 100 : 0;
 
+    const byKey: Record<WealthBucketKey, number> = {
+      stocks: stocksTHB,
+      cash: 0,
+      gold: 0,
+      fund: 0,
+      crypto: 0,
+      property: 0,
+    };
     const buckets = new Map<string, number>();
     if (stocksTHB > 0) buckets.set(th ? 'พอร์ตหุ้น Dime!' : 'Dime! Stocks', stocksTHB);
-    for (const a of assets) {
+    for (const a of resolved) {
       if (a.kind === 'debt') continue;
+      byKey[a.kind] += a.thb;
       const label = th ? KIND_META[a.kind].th : KIND_META[a.kind].en;
-      buckets.set(label, (buckets.get(label) ?? 0) + a.amountTHB);
+      buckets.set(label, (buckets.get(label) ?? 0) + a.thb);
     }
     const pieData = [...buckets.entries()]
       .map(([k, v]) => ({ name: k, value: Math.round(v) }))
       .sort((a, b) => b.value - a.value);
-    return { stocksTHB, cashTHB, manualAssetsTHB, debtsTHB, totalAssets, netWorth, liquidityPct, debtRatioPct, pieData };
-  }, [data.totalValueTHB, assets, th]);
+    return { stocksTHB, cashTHB, manualAssetsTHB, debtsTHB, totalAssets, netWorth, liquidityPct, debtRatioPct, pieData, byKey };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.totalValueTHB, assets, usdFx, goldPerBahtTHB, th]);
 
   const recordSnapshot = () => {
     const today = new Date().toISOString().slice(0, 10);
@@ -335,15 +377,105 @@ export function NetWorthPage() {
         </MotionCard>
       </div>
 
-      {/* Manage External Assets with Inline Edit */}
-      <MotionCard delay={0.18} className="space-y-4 p-5">
-        <h2 className="text-sm font-semibold">{th ? 'จัดการสินทรัพย์และหนี้สินนอกพอร์ตหุ้น' : 'Manage External Assets & Liabilities'}</h2>
+      {/* Target Wealth Allocation Planner */}
+      <Disclosure
+        variant="editorial"
+        title={
+          <span className="inline-flex items-center gap-2 text-xs font-semibold">
+            <SlidersHorizontal className="size-3.5 text-primary" aria-hidden />
+            {th
+              ? 'ตั้งเป้าหมายสัดส่วนความมั่งคั่งรวม & อัตราแปลงค่าเงิน/ทองคำ'
+              : 'Target Wealth Allocation & Currency/Gold Conversion Rates'}
+          </span>
+        }
+      >
+        <div className="space-y-4 pt-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/65 bg-muted/25 p-3">
+            <label className="inline-flex items-center gap-1.5">
+              <span className="text-muted-foreground">USD/THB:</span>
+              <input
+                type="number"
+                step="0.05"
+                min={1}
+                value={usdFx}
+                onChange={(e) => setUsdFx(Math.max(1, Number(e.target.value) || 34))}
+                className="num h-8 w-20 rounded-lg border bg-background px-2 font-bold"
+                data-unmasked
+              />
+            </label>
+            <label className="inline-flex items-center gap-1.5">
+              <span className="text-muted-foreground">{th ? 'ราคาทองคำ/บาททอง (฿):' : 'Gold / Baht-weight (฿):'}</span>
+              <input
+                type="number"
+                step="100"
+                min={1000}
+                value={goldPerBahtTHB}
+                onChange={(e) => setGoldPerBahtTHB(Math.max(1000, Number(e.target.value) || 44000))}
+                className="num h-8 w-24 rounded-lg border bg-background px-2 font-bold"
+              />
+            </label>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {(
+              [
+                ['stocks', th ? 'พอร์ตหุ้น Dime!' : 'Stocks'],
+                ['cash', th ? 'เงินสด / สภาพคล่อง' : 'Cash'],
+                ['gold', th ? 'ทองคำ' : 'Gold'],
+                ['fund', th ? 'กองทุนลดหย่อนภาษี' : 'Funds'],
+                ['crypto', th ? 'คริปโต' : 'Crypto'],
+                ['property', th ? 'อสังหาฯ / อื่นๆ' : 'Real Estate'],
+              ] as [WealthBucketKey, string][]
+            ).map(([k, lbl]) => {
+              const actualPct = summary.totalAssets > 0 ? (summary.byKey[k] / summary.totalAssets) * 100 : 0;
+              const targetPct = wealthTargets[k] ?? 0;
+              const gapTHB = (summary.totalAssets * targetPct) / 100 - summary.byKey[k];
+              return (
+                <div key={k} className="space-y-1.5 rounded-xl border border-border/70 bg-background/50 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{lbl}</span>
+                    <div className="inline-flex items-center gap-1">
+                      <span className="text-[10px] text-muted-foreground">{th ? 'เป้า' : 'Target'}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="1"
+                        value={targetPct}
+                        onChange={(e) => {
+                          const next = { ...wealthTargets, [k]: Math.max(0, Math.min(100, Number(e.target.value) || 0)) };
+                          setWealthTargets(next);
+                          writePref(TARGET_ALLOC_KEY, next);
+                        }}
+                        className="num h-7 w-14 rounded border bg-background px-1.5 text-right font-bold"
+                        data-unmasked
+                      />
+                      <span>%</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="num text-muted-foreground" data-unmasked>
+                      {th ? 'จริง' : 'Actual'}: {actualPct.toFixed(1)}%
+                    </span>
+                    <span className={cn('num font-semibold', gapTHB >= 0 ? 'text-primary' : 'text-warn')}>
+                      {gapTHB >= 0 ? (th ? `ขาด +${fmtTHB(gapTHB)}` : `+${fmtTHB(gapTHB)}`) : th ? `เกิน ${fmtTHB(Math.abs(gapTHB))}` : `Over ${fmtTHB(Math.abs(gapTHB))}`}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </Disclosure>
 
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Manage External Assets with Multi-Currency & Inline Edit */}
+      <MotionCard delay={0.18} className="space-y-4 p-5">
+        <h2 className="text-sm font-semibold">{th ? 'จัดการสินทรัพย์และหนี้สินนอกพอร์ตหุ้น (รองรับ THB / USD / บาททอง)' : 'Manage External Assets & Liabilities (THB / USD / Gold)'}</h2>
+
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder={th ? 'ชื่อรายการ เช่น ทองคำ, เงินฝาก...' : 'Name e.g. Gold, Savings...'}
+            placeholder={th ? 'ชื่อรายการ เช่น ทองคำ, บัญชี USD...' : 'Name e.g. Gold, USD Cash...'}
             className="h-10 rounded-xl border bg-background px-3 text-sm"
           />
           <CustomSelect
@@ -355,14 +487,36 @@ export function NetWorthPage() {
               label: th ? KIND_META[k].th : KIND_META[k].en,
             }))}
           />
+          <CustomSelect
+            value={unit}
+            onValueChange={(v) => setUnit(v as AssetUnit)}
+            className="h-10 w-full"
+            options={[
+              { value: 'THB', label: th ? 'บาท (THB)' : 'THB (฿)' },
+              { value: 'USD', label: `USD ($ × ฿${usdFx})` },
+              { value: 'GOLD_BAHT', label: th ? `ทองคำ (บาททอง × ฿${compact(goldPerBahtTHB, locale)})` : `Gold Baht (× ฿${compact(goldPerBahtTHB, locale)})` },
+            ]}
+          />
           <input
             type="number"
             min={0}
-            step={1000}
+            step="any"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && addAsset()}
-            placeholder={th ? 'มูลค่า (บาท)' : 'Amount (THB)'}
+            placeholder={
+              unit === 'USD'
+                ? th
+                  ? 'จำนวน USD ($)'
+                  : 'Amount (USD)'
+                : unit === 'GOLD_BAHT'
+                  ? th
+                    ? 'น้ำหนัก (บาททอง)'
+                    : 'Gold Weight (Baht)'
+                  : th
+                    ? 'มูลค่า (บาท)'
+                    : 'Amount (THB)'
+            }
             className="num h-10 rounded-xl border bg-background px-3 text-sm"
           />
           <Button onClick={addAsset} className="h-10 rounded-xl">
@@ -387,6 +541,13 @@ export function NetWorthPage() {
 
           {assets.map((a) => {
             const isEd = editingId === a.id;
+            const resolvedTHB = toTHB(a);
+            const unitBadge =
+              a.unit === 'USD' && a.rawQty !== undefined
+                ? ` · $${a.rawQty.toLocaleString(locale)}`
+                : a.unit === 'GOLD_BAHT' && a.rawQty !== undefined
+                  ? ` · ${a.rawQty} ${th ? 'บาททอง' : 'baht-gold'}`
+                  : '';
             return (
               <div
                 key={a.id}
@@ -394,21 +555,39 @@ export function NetWorthPage() {
               >
                 <div className="min-w-0">
                   <p className="truncate font-semibold">{a.name}</p>
-                  <p className="text-xs text-muted-foreground">{th ? KIND_META[a.kind].th : KIND_META[a.kind].en}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {th ? KIND_META[a.kind].th : KIND_META[a.kind].en}
+                    {unitBadge}
+                  </p>
                 </div>
                 {isEd ? (
                   <div className="flex items-center gap-1.5">
                     <input
                       type="number"
                       min={0}
-                      step={1000}
+                      step="any"
                       value={editVal}
                       onChange={(e) => setEditVal(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           const v = Number(editVal);
                           if (v > 0) {
-                            save(assets.map((x) => (x.id === a.id ? { ...x, amountTHB: v } : x)));
+                            save(
+                              assets.map((x) =>
+                                x.id === a.id
+                                  ? {
+                                      ...x,
+                                      amountTHB:
+                                        x.unit === 'USD'
+                                          ? Math.round(v * usdFx)
+                                          : x.unit === 'GOLD_BAHT'
+                                            ? Math.round(v * goldPerBahtTHB)
+                                            : v,
+                                      rawQty: x.unit && x.unit !== 'THB' ? v : undefined,
+                                    }
+                                  : x,
+                              ),
+                            );
                             setEditingId(null);
                           }
                         }
@@ -420,7 +599,22 @@ export function NetWorthPage() {
                       onClick={() => {
                         const v = Number(editVal);
                         if (v > 0) {
-                          save(assets.map((x) => (x.id === a.id ? { ...x, amountTHB: v } : x)));
+                          save(
+                            assets.map((x) =>
+                              x.id === a.id
+                                ? {
+                                    ...x,
+                                    amountTHB:
+                                      x.unit === 'USD'
+                                        ? Math.round(v * usdFx)
+                                        : x.unit === 'GOLD_BAHT'
+                                          ? Math.round(v * goldPerBahtTHB)
+                                          : v,
+                                    rawQty: x.unit && x.unit !== 'THB' ? v : undefined,
+                                  }
+                                : x,
+                            ),
+                          );
                           setEditingId(null);
                           toast.success(th ? 'อัปเดตยอดแล้ว' : 'Updated amount');
                         }
@@ -443,14 +637,14 @@ export function NetWorthPage() {
                   <div className="flex items-center gap-1.5">
                     <span className={cn('num font-bold', a.kind === 'debt' ? 'text-negative' : '')}>
                       {a.kind === 'debt' ? '−' : ''}
-                      {fmtTHB(a.amountTHB)}
+                      {fmtTHB(resolvedTHB)}
                     </span>
                     <button
                       type="button"
                       aria-label="Edit"
                       onClick={() => {
                         setEditingId(a.id);
-                        setEditVal(String(a.amountTHB));
+                        setEditVal(String(a.unit && a.unit !== 'THB' && a.rawQty !== undefined ? a.rawQty : a.amountTHB));
                       }}
                       className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                     >

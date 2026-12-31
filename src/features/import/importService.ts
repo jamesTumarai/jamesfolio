@@ -69,7 +69,12 @@ const createParseWorker = (): WorkerLike =>
 
 function poolSize(): number {
   const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2;
-  return Math.max(1, Math.min(4, cores - 1)); // spec §4.1
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const isTouchSafari =
+    /iPad|iPhone|iPod/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // iPadOS / iOS WebKit has tighter per-tab memory limits: keep worker pool lean to avoid OOM kills.
+  const cap = isTouchSafari ? 2 : 4;
+  return Math.max(1, Math.min(cap, cores - 1)); // spec §4.1
 }
 
 export interface MailWorkerLike {

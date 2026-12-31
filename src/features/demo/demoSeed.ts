@@ -3,10 +3,11 @@ import { CLASSIFIER_VERSION } from '@/parsers/versions';
 import { runImport } from '@/features/import/importService';
 import { sampleDividends, sampleTransactions } from '@/features/dashboard/sample';
 import { sampleCash, type SampleMovement } from '@/features/dashboard/sampleStatements';
-import { SAMPLE_END } from './samplePlan';
+import { SAMPLE_END, samplePlan } from './samplePlan';
 import { DEMO_NOTES } from './demoNotes';
 import { dividendRecord, movementRecord, saveTaxYear } from '@/features/tax/taxStore';
 import type { CashMovement, Dividend, TaxYear } from '@/domain/tax/types';
+import type { SourceDocument } from '@/domain/types';
 
 /**
  * Fills the demo database for the tour (user feedback: open Transactions, Review and Tax before importing anything).
@@ -101,19 +102,85 @@ async function importedWell(db: EmidDB): Promise<boolean> {
   return (await db.transactions.count()) >= EXPECTED_ROWS;
 }
 
+/**
+ * Direct deterministic demo seed fallback: populates the exact same portfolio without invoking PDF workers.
+ * Guarantees demo mode works on every browser (including restricted iPadOS / iOS Safari or low-memory tabs).
+ */
+async function seedDirectFallback(db: EmidDB): Promise<void> {
+  await clearAll(db);
+  const now = new Date().toISOString();
+  const plan = samplePlan();
+  const txs = sampleTransactions(SAMPLE_END);
+  const txByOrder = new Map(txs.map((t) => [t.orderId, t]));
+
+  const docs: SourceDocument[] = [];
+  const linkedTxs: typeof txs = [];
+
+  for (let i = 0; i < plan.length; i++) {
+    const p = plan[i]!;
+    if (p.date > SAMPLE_END) break;
+    const docId = `demo-fallback-doc-${String(i + 1).padStart(3, '0')}`;
+    const docTxs = p.rows
+      .map((r) => txByOrder.get(r.orderId))
+      .filter((t): t is (typeof txs)[number] => Boolean(t))
+      .map((t) => ({ ...t, documentId: docId }));
+    linkedTxs.push(...docTxs);
+
+    docs.push({
+      id: docId,
+      fileName: `Dime_Offshore_${p.note.inv}.pdf`,
+      fileSize: 24_000,
+      docKey: p.note.inv,
+      importedAt: now,
+      importBatchId: 'demo-fallback',
+      docType: 'OFFSHORE_CONFIRMATION_NOTE',
+      parserId: 'dime-offshore-v1',
+      parserVersion: CLASSIFIER_VERSION,
+      parseStatus: p.misprint ? 'needs_review' : 'parsed',
+      encrypted: false,
+      pageCount: 1,
+      taxInvoiceNo: p.note.inv,
+      documentNo: p.note.inv,
+      effectiveDate: p.date,
+      issueDate: p.issueDate,
+      fxNote: { rate: p.note.fx, asOf: p.date, source: 'BOT_AVG_BUY_TT' },
+      validation: {
+        issues: p.misprint
+          ? [{ rule: 'V5', level: 'ERROR', message: 'ยอดรวมในเอกสารตัวอย่างคลาดเคลื่อน (สำหรับทดลองหน้าตรวจเอกสาร)' }]
+          : [],
+      },
+      status: p.misprint ? 'ERROR' : 'OK',
+      role: 'PRIMARY',
+      parsedRows: docTxs,
+    });
+  }
+
+  await db.transaction('rw', [db.documents, db.transactions], async () => {
+    await db.documents.bulkPut(docs);
+    await db.transactions.bulkPut(linkedTxs);
+  });
+}
+
 async function seedOnce(): Promise<void> {
   const db = getDemoDb();
   if (await isComplete(db)) return;
   await clearAll(db);
-  await runImport(db, await noteFiles(), {
-    onQueue: () => {},
-    onState: () => {},
-    onMailProgress: () => {},
-    // The demo notes have no password.
-    askPassword: async () => null,
-  });
-  // A parse worker that could not start (e.g. a stale dev dependency) marks every note failed, or only some rows land.
-  // Not tagging the seed then means the next visit tries again instead of keeping a broken demo.
+  let imported = false;
+  try {
+    await runImport(db, await noteFiles(), {
+      onQueue: () => {},
+      onState: () => {},
+      onMailProgress: () => {},
+      // The demo notes have no password.
+      askPassword: async () => null,
+    });
+    imported = await importedWell(db);
+  } catch {
+    // Fall through to deterministic direct seeder below.
+  }
+  if (!imported) {
+    await seedDirectFallback(db);
+  }
   if (!(await importedWell(db))) throw new Error('demo notes did not import');
   const records = taxRecords();
   await db.cash.bulkPut(records.movements);
@@ -125,8 +192,12 @@ async function seedOnce(): Promise<void> {
 /** Seeding in two tabs at once would clear each other's rows: one tab at a time, the second finds it done. */
 async function seed(): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.locks) {
-    await navigator.locks.request('emid-demo-seed', seedOnce);
-    return;
+    try {
+      await navigator.locks.request('emid-demo-seed', seedOnce);
+      return;
+    } catch {
+      // Safari Private Browsing or restricted contexts may reject Web Locks — fall through cleanly.
+    }
   }
   await seedOnce();
 }

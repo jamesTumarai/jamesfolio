@@ -1,8 +1,9 @@
 import { useState, type ChangeEvent } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { DatabaseBackup, Fingerprint, FolderSync, Upload } from 'lucide-react';
+import { Copy, DatabaseBackup, Fingerprint, FolderSync, Smartphone, Upload } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
+import { applyPlanningSyncCode, encodePlanningSyncCode } from '@/lib/planningSync';
 import { getRealDb } from '@/db/dexie';
 import {
   backupFile,
@@ -60,6 +61,7 @@ export function BackupCard() {
   // M8: with encryption at rest on, a backup without its own passphrase would hold everything in the clear.
   const vaultOn = useVault((v) => v.enabled);
   const [plainOk, setPlainOk] = useState(false);
+  const [syncInput, setSyncInput] = useState('');
   const needsChoice = vaultOn && !passphrase && !plainOk;
   const short = passphrase.length > 0 && passphrase.length < MIN_BACKUP_PASSPHRASE;
 
@@ -388,6 +390,79 @@ export function BackupCard() {
             {restore.message}
           </p>
         )}
+      </div>
+
+      {/* Quick PC <-> iPad Planning Sync Code */}
+      <div className="space-y-3 border-t pt-4">
+        <div className="flex items-center gap-2">
+          <Smartphone className="size-4 text-primary" aria-hidden />
+          <p className="font-medium">
+            {locale === 'th'
+              ? 'ซิงค์แผน & สมมติฐานข้ามเครื่อง (PC ↔ iPad)'
+              : 'Cross-Device Planning Sync Code (PC ↔ iPad)'}
+          </p>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {locale === 'th'
+            ? 'คัดลอกรหัสซิงค์เพื่อย้าย Watchlist, Net Worth, แผนเป้าหมาย, แผน DCA/Rebalance และสมมติฐาน Risk X-Ray ข้ามเครื่องได้ทันทีโดยไม่ผ่านเซิร์ฟเวอร์'
+            : 'Copy a compact sync code to transfer your Watchlist, Net Worth, Goals, Rebalance plans, and Risk scenarios between PC and iPad — 100% local.'}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              const { code, count } = encodePlanningSyncCode();
+              void navigator.clipboard.writeText(code).then(
+                () =>
+                  toast.success(
+                    locale === 'th'
+                      ? `คัดลอกรหัสซิงค์ (${count} ชุดแผน) แล้ว! นำไปวางบนอีกเครื่องได้เลย`
+                      : `Copied sync code (${count} planning items)! Paste on your other device.`,
+                  ),
+                () => {
+                  setSyncInput(code);
+                  toast.info(locale === 'th' ? 'คัดลอกรหัสจากช่องด้านล่างได้เลย' : 'Copy the sync code from the box below');
+                },
+              );
+            }}
+          >
+            <Copy className="size-3.5" aria-hidden />
+            {locale === 'th' ? 'คัดลอกรหัสซิงค์จากเครื่องนี้' : 'Copy Sync Code'}
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            value={syncInput}
+            onChange={(e) => setSyncInput(e.target.value)}
+            placeholder={locale === 'th' ? 'วางรหัส JF1:... จากอีกเครื่องที่นี่' : 'Paste JF1:... sync code here'}
+            className="h-10 min-w-0 flex-1 rounded-xl border bg-background px-3 text-xs"
+          />
+          <Button
+            size="sm"
+            disabled={!syncInput.trim()}
+            onClick={() => {
+              const res = applyPlanningSyncCode(syncInput);
+              if (res.ok) {
+                setSyncInput('');
+                toast.success(
+                  locale === 'th'
+                    ? `นำเข้าแผนทั้งหมด ${res.count} รายการเรียบร้อย!`
+                    : `Imported ${res.count} planning items!`,
+                );
+              } else {
+                toast.error(
+                  locale === 'th'
+                    ? 'รหัสซิงค์ไม่ถูกต้อง กรุณาคัดลอกให้ครบ (ขึ้นต้นด้วย JF1:)'
+                    : 'Invalid sync code (must start with JF1:)',
+                );
+              }
+            }}
+          >
+            {locale === 'th' ? 'นำเข้ารหัสซิงค์' : 'Import Code'}
+          </Button>
+        </div>
       </div>
     </Card>
   );

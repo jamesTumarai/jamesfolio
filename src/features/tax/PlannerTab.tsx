@@ -5,9 +5,10 @@ import Decimal from 'decimal.js';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardTitle } from '@/components/ui/card';
 import { Disclosure } from '@/components/ui/disclosure';
+import { Slider } from '@/components/ui/slider';
 import { usePrefs } from '@/app/prefs';
 import { cn } from '@/lib/cn';
-import { taxTable } from '@/domain/tax/brackets';
+import { deltaTax, taxTable } from '@/domain/tax/brackets';
 import { dividendCoveredByCredit, planScenarios, type FillYear, type Scenario } from '@/domain/tax/optimizer';
 import type { TaxYearResult } from '@/domain/tax/model';
 import { listedMovements, type TaxData } from './useTaxData';
@@ -178,6 +179,16 @@ export function PlannerTab({ data, result }: { data: TaxData; result: TaxYearRes
         </div>
       )}
 
+      {/* Interactive What-If Deduction & 2-Year Remittance Split Sandbox */}
+      <WhatIfDeductionSplit
+        year={result.year}
+        baseNet={Number(result.planBase)}
+        defaultRemitTHB={
+          ready ? Number(target) : incomeTHB && incomeTHB.gt(0) ? Math.round(incomeTHB.toNumber()) : 300_000
+        }
+        locale={locale}
+      />
+
       {/* Background to the answer, one tap away (user feedback: three notes under every plan). */}
       <p className="flex items-center gap-1 text-sm text-muted-foreground">
         <span>{t('tax.plan.notesShort')}</span>
@@ -342,5 +353,196 @@ function PerYear({ years, locale }: { years: NonNullable<Scenario['perYear']>; l
         <span className="num">{t('tax.plan.perYearTotalTax', { v: thb(totalTax.toFixed()) })}</span>
       </p>
     </div>
+  );
+}
+
+/** Interactive What-If sandbox: customize Thai deductions (RMF/ThaiESG/Insurance/Home loan) & 2-year split ratio. */
+function WhatIfDeductionSplit({
+  year,
+  baseNet,
+  defaultRemitTHB,
+  locale,
+}: {
+  year: number;
+  baseNet: number;
+  defaultRemitTHB: number;
+  locale: 'th' | 'en';
+}) {
+  const th = locale === 'th';
+  const [remitTHB, setRemitTHB] = useState<number>(Math.max(0, Math.round(defaultRemitTHB)));
+  const [year1SharePct, setYear1SharePct] = useState<number>(50);
+  const [extraRmf, setExtraRmf] = useState<number>(0);
+  const [extraThaiEsg, setExtraThaiEsg] = useState<number>(0);
+  const [extraInsurance, setExtraInsurance] = useState<number>(0);
+  const [extraHomeLoan, setExtraHomeLoan] = useState<number>(0);
+
+  const sim = useMemo(() => {
+    const brackets = taxTable(year).table.brackets;
+    const totalExtraDed = extraRmf + extraThaiEsg + extraInsurance + extraHomeLoan;
+    const adjBase = Math.max(0, baseNet - totalExtraDed);
+
+    const allThisYearTax = Number(deltaTax(String(adjBase), String(remitTHB), brackets));
+    const yr1Amt = Math.round((remitTHB * year1SharePct) / 100);
+    const yr2Amt = Math.max(0, remitTHB - yr1Amt);
+    const splitTaxYr1 = Number(deltaTax(String(adjBase), String(yr1Amt), brackets));
+    const splitTaxYr2 = Number(deltaTax(String(adjBase), String(yr2Amt), brackets));
+    const splitTotalTax = splitTaxYr1 + splitTaxYr2;
+
+    const noDedAllThisYear = Number(deltaTax(String(baseNet), String(remitTHB), brackets));
+    const savedBySplit = Math.max(0, allThisYearTax - splitTotalTax);
+    const savedTotal = Math.max(0, noDedAllThisYear - splitTotalTax);
+
+    return {
+      adjBase,
+      totalExtraDed,
+      allThisYearTax,
+      yr1Amt,
+      yr2Amt,
+      splitTaxYr1,
+      splitTaxYr2,
+      splitTotalTax,
+      savedBySplit,
+      savedTotal,
+    };
+  }, [year, baseNet, remitTHB, year1SharePct, extraRmf, extraThaiEsg, extraInsurance, extraHomeLoan]);
+
+  return (
+    <Card className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <CardTitle>
+            {th ? 'จำลองค่าลดหย่อน & แบ่งโอนข้ามปี (What-If Sandbox)' : 'What-If Deductions & 2-Year Remittance Split'}
+          </CardTitle>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {th
+              ? 'ลองปรับยอดโอนกลับ สัดส่วนแบ่งโอนข้ามปี และค่าลดหย่อนเพิ่มเติม เพื่อดูภาษีที่ประหยัดได้จริง'
+              : 'Tune remittance amount, 2-year split ratio, and extra Thai tax deductions to see exact savings.'}
+          </p>
+        </div>
+        {sim.savedTotal > 0 && (
+          <Badge tone="positive">
+            {th ? `ประหยัดรวม ${thb(String(Math.round(sim.savedTotal)))}` : `Saves ${thb(String(Math.round(sim.savedTotal)))}`}
+          </Badge>
+        )}
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-3">
+          <Slider
+            value={remitTHB}
+            min={0}
+            max={2_000_000}
+            step={10_000}
+            inputMin={0}
+            prefix="฿"
+            onChange={setRemitTHB}
+            label={th ? 'กำไร/เงินได้ที่จะโอนกลับไทย (บาท)' : 'Taxable Foreign Income to Remit (THB)'}
+          />
+          <Slider
+            value={year1SharePct}
+            min={0}
+            max={100}
+            step={5}
+            inputMin={0}
+            inputMax={100}
+            suffix="%"
+            onChange={setYear1SharePct}
+            label={
+              th
+                ? `สัดส่วนโอนปีนี้ (${year1SharePct}%) vs ปีหน้า (${100 - year1SharePct}%)`
+                : `Year 1 (${year1SharePct}%) vs Year 2 (${100 - year1SharePct}%)`
+            }
+          />
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <label className="space-y-1">
+              <span className="block text-[11px] text-muted-foreground">{th ? 'RMF เพิ่มเติม (฿)' : 'Extra RMF (฿)'}</span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={extraRmf}
+                onChange={(e) => setExtraRmf(Math.max(0, Number(e.target.value) || 0))}
+                className="num h-9 w-full rounded-lg border bg-background px-2.5 font-semibold"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] text-muted-foreground">{th ? 'ThaiESG เพิ่มเติม (฿)' : 'Extra ThaiESG (฿)'}</span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={extraThaiEsg}
+                onChange={(e) => setExtraThaiEsg(Math.max(0, Number(e.target.value) || 0))}
+                className="num h-9 w-full rounded-lg border bg-background px-2.5 font-semibold"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] text-muted-foreground">{th ? 'ประกันชีวิต/สุขภาพ (฿)' : 'Insurance (฿)'}</span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={extraInsurance}
+                onChange={(e) => setExtraInsurance(Math.max(0, Number(e.target.value) || 0))}
+                className="num h-9 w-full rounded-lg border bg-background px-2.5 font-semibold"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] text-muted-foreground">{th ? 'ดอกเบี้ยบ้าน/อื่น ๆ (฿)' : 'Mortgage / Other (฿)'}</span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={extraHomeLoan}
+                onChange={(e) => setExtraHomeLoan(Math.max(0, Number(e.target.value) || 0))}
+                className="num h-9 w-full rounded-lg border bg-background px-2.5 font-semibold"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-border/75 bg-background/50 p-4 text-xs">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">{th ? 'ฐานเงินได้สุทธิหลังลดหย่อนเพิ่ม' : 'Adjusted Taxable Base'}</span>
+              <span className="num font-bold">{thb(String(Math.round(sim.adjBase)))}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <div className="rounded-xl border border-border/70 bg-card p-3">
+                <p className="text-[11px] text-muted-foreground">{th ? 'โอนก้อนเดียวปีนี้' : 'Remit All This Year'}</p>
+                <p className="num mt-1 text-lg font-extrabold text-warn">
+                  {thb(String(Math.round(sim.allThisYearTax)))}
+                </p>
+                <p className="num mt-0.5 text-[10px] text-muted-foreground">
+                  {th ? `โอน ${thb(String(remitTHB))}` : `Remit ${thb(String(remitTHB))}`}
+                </p>
+              </div>
+              <div className="rounded-xl border border-positive/35 bg-positive/8 p-3">
+                <p className="text-[11px] text-muted-foreground">{th ? 'แบ่งโอนข้าม 2 ปี' : 'Split Across 2 Years'}</p>
+                <p className="num mt-1 text-lg font-extrabold text-positive">
+                  {thb(String(Math.round(sim.splitTotalTax)))}
+                </p>
+                <p className="num mt-0.5 text-[10px] text-muted-foreground">
+                  {th
+                    ? `ปีนี้ ${thb(String(Math.round(sim.splitTaxYr1)))} + ปีหน้า ${thb(String(Math.round(sim.splitTaxYr2)))}`
+                    : `Y1 ${thb(String(Math.round(sim.splitTaxYr1)))} + Y2 ${thb(String(Math.round(sim.splitTaxYr2)))}`}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-border/60 pt-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-foreground">
+                {th ? 'ประหยัดภาษีจากการแบ่งโอนข้ามปี' : 'Tax Saved by 2-Year Split'}
+              </span>
+              <span className={cn('num text-sm font-extrabold', sim.savedBySplit > 0 ? 'text-positive' : 'text-muted-foreground')}>
+                {thb(String(Math.round(sim.savedBySplit)))}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Card>
   );
 }

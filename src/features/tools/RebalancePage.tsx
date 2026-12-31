@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { Check, Copy, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { BookmarkPlus, Check, Copy, Plus, RotateCcw, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
 import { usePrefs } from '@/app/prefs';
 import { openTickerDrawer } from '@/app/tickerDrawerStore';
 import { usePortfolioData } from './usePortfolioData';
@@ -11,6 +11,7 @@ import { TickerLogo } from '@/components/TickerLogo';
 import { formatOptionLabel } from '@/domain/options';
 import { tickerXAxisLabel, tickerYAxisLabel, useLogoVersion } from '@/lib/tickerLogos';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
 import { EChart } from '@/features/dashboard/charts/EChart';
 import { buildCleanDonut } from '@/features/dashboard/charts/donut';
 import { useChartTheme } from '@/features/dashboard/charts/theme';
@@ -22,9 +23,22 @@ import { cn } from '@/lib/cn';
 
 const TARGETS_KEY = 'emidnote.rebalance.targets';
 const BUDGET_KEY = 'emidnote.rebalance.budget';
+const PLANS_KEY = 'jamesfolio.rebalance.plans.v1';
 
 type Mode = 'buy-only' | 'full';
 type SideVisual = 'drift' | 'afterDonut';
+
+interface SavedRebalancePlan {
+  id: string;
+  name: string;
+  budgetTHB: number;
+  mode: Mode;
+  targets: Record<string, number>;
+  driftBandPct: number;
+  minOrderTHB: number;
+  feePct: number;
+  fxOverride: number | null;
+}
 
 export function RebalancePage() {
   const locale = usePrefs((s) => s.locale);
@@ -40,6 +54,20 @@ export function RebalancePage() {
   const [mode, setMode] = useState<Mode>('buy-only');
   const [sideVisual, setSideVisual] = useState<SideVisual>('drift');
   const [customTicker, setCustomTicker] = useState('');
+
+  // Fine-grained execution parameters
+  const [driftBandPct, setDriftBandPct] = useState<number>(0);
+  const [minOrderTHB, setMinOrderTHB] = useState<number>(50);
+  const [feePct, setFeePct] = useState<number>(0.16);
+  const [fxOverride, setFxOverride] = useState<number | null>(null);
+
+  // Saved named plans
+  const [savedPlans, setSavedPlans] = useState<SavedRebalancePlan[]>(() =>
+    readPref<SavedRebalancePlan[]>(PLANS_KEY, []),
+  );
+  const [planName, setPlanName] = useState('');
+
+  const effFx = fxOverride ?? (data.latestFx > 0 ? Number(data.latestFx.toFixed(2)) : 34);
 
   const targets = useMemo(() => {
     if (Object.keys(savedTargets).length > 0) return savedTargets;
@@ -78,6 +106,7 @@ export function RebalancePage() {
       const targetVal = futureTotal * (targetPct / 100);
       const rawDelta = targetVal - curVal;
       const driftPct = curPct - targetPct;
+      const inBand = driftBandPct > 0 && Math.abs(driftPct) <= driftBandPct;
       return {
         symbol: sym,
         isCustom: !p,
@@ -88,6 +117,7 @@ export function RebalancePage() {
         targetVal,
         rawDelta,
         driftPct,
+        inBand,
         priceCcy: p?.priceCcy ?? 0,
         currency: p?.currency ?? 'USD',
       };
@@ -95,29 +125,53 @@ export function RebalancePage() {
 
     if (mode === 'full') {
       return base
-        .map((r) => ({
-          ...r,
-          actionTHB: r.rawDelta,
-          afterVal: r.curVal + r.rawDelta,
-          afterPct: futureTotal > 0 ? ((r.curVal + r.rawDelta) / futureTotal) * 100 : 0,
-        }))
+        .map((r) => {
+          const skip = r.inBand || Math.abs(r.rawDelta) < minOrderTHB;
+          const actionTHB = skip ? 0 : r.rawDelta;
+          const feeTHB = Math.abs(actionTHB) * (feePct / 100);
+          return {
+            ...r,
+            actionTHB,
+            feeTHB,
+            afterVal: r.curVal + actionTHB,
+            afterPct: futureTotal > 0 ? ((r.curVal + actionTHB) / futureTotal) * 100 : 0,
+          };
+        })
         .sort((a, b) => Math.abs(b.actionTHB) - Math.abs(a.actionTHB));
     }
 
-    const positiveSum = base.reduce((s, r) => s + Math.max(0, r.rawDelta), 0);
+    // Buy-only mode: allocate budget proportionally among eligible underweight stocks, rolling over tiny orders < minOrderTHB
+    let eligible = base.filter((r) => !r.inBand && r.rawDelta > 0);
+    // Iteratively drop candidates whose share would fall under minOrderTHB so budget rolls cleanly to remaining buys
+    for (let pass = 0; pass < 4; pass++) {
+      const sum = eligible.reduce((s, r) => s + r.rawDelta, 0);
+      if (sum <= 0 || budgetTHB <= 0) break;
+      const nextEligible = eligible.filter((r) => (r.rawDelta / sum) * budgetTHB >= minOrderTHB);
+      if (nextEligible.length === eligible.length) break;
+      eligible = nextEligible;
+    }
+    const eligibleSet = new Set(eligible.map((r) => r.symbol));
+    const eligibleSum = eligible.reduce((s, r) => s + r.rawDelta, 0);
+
     return base
       .map((r) => {
         const buy =
-          budgetTHB > 0 && positiveSum > 0 && r.rawDelta > 0 ? (r.rawDelta / positiveSum) * budgetTHB : 0;
+          budgetTHB > 0 && eligibleSum > 0 && eligibleSet.has(r.symbol)
+            ? (r.rawDelta / eligibleSum) * budgetTHB
+            : 0;
+        const feeTHB = buy * (feePct / 100);
         return {
           ...r,
           actionTHB: buy,
+          feeTHB,
           afterVal: r.curVal + buy,
           afterPct: futureTotal > 0 ? ((r.curVal + buy) / futureTotal) * 100 : 0,
         };
       })
       .sort((a, b) => b.actionTHB - a.actionTHB || b.curVal - a.curVal);
-  }, [allSymbols, data.positions, data.totalValueTHB, budgetTHB, targets, totalTargetPct, mode]);
+  }, [allSymbols, data.positions, data.totalValueTHB, budgetTHB, targets, totalTargetPct, mode, driftBandPct, minOrderTHB, feePct]);
+
+  const totalEstFee = useMemo(() => rows.reduce((s, r) => s + r.feeTHB, 0), [rows]);
 
   const applyPreset = (kind: 'equal' | 'current' | 'top5' | 'normalize') => {
     if (kind === 'normalize') {
@@ -158,21 +212,53 @@ export function RebalancePage() {
     toast.success(th ? `เพิ่ม ${sym} ในแผน DCA แล้ว` : `Added ${sym} to plan`);
   };
 
+  const savePlan = () => {
+    const name = planName.trim() || `${th ? 'แผน DCA' : 'Plan'} ${savedPlans.length + 1}`;
+    const entry: SavedRebalancePlan = {
+      id: `rp_${Date.now()}`,
+      name,
+      budgetTHB,
+      mode,
+      targets: { ...targets },
+      driftBandPct,
+      minOrderTHB,
+      feePct,
+      fxOverride,
+    };
+    const next = [entry, ...savedPlans];
+    setSavedPlans(next);
+    writePref(PLANS_KEY, next);
+    setPlanName('');
+    toast.success(th ? `บันทึกแผน "${name}" แล้ว` : `Saved plan "${name}"`);
+  };
+
+  const loadPlan = (p: SavedRebalancePlan) => {
+    setBudgetTHB(p.budgetTHB);
+    writePref(BUDGET_KEY, p.budgetTHB);
+    setMode(p.mode);
+    persistTargets(p.targets);
+    setDriftBandPct(p.driftBandPct);
+    setMinOrderTHB(p.minOrderTHB);
+    setFeePct(p.feePct);
+    setFxOverride(p.fxOverride);
+    toast.success(th ? `โหลดแผน "${p.name}" แล้ว` : `Loaded plan "${p.name}"`);
+  };
+
   const fmtTHB = (v: number) =>
     `฿${v.toLocaleString(locale, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 
   const copyShoppingList = async () => {
-    const actions = rows.filter((r) => Math.abs(r.actionTHB) > 50);
+    const actions = rows.filter((r) => Math.abs(r.actionTHB) >= Math.max(1, minOrderTHB));
     if (actions.length === 0) {
       toast.info(th ? 'ไม่มีรายการซื้อ/ขายที่ต้องทำในรอบนี้' : 'No actions needed');
       return;
     }
     const header = th
-      ? `แผน DCA รอบนี้ (งบ ${fmtTHB(budgetTHB)})`
-      : `DCA Rebalance Plan (Budget ${fmtTHB(budgetTHB)})`;
+      ? `แผน DCA รอบนี้ (งบ ${fmtTHB(budgetTHB)} · เรท ฿${effFx.toFixed(2)} · ค่าธรรมเนียม ~${fmtTHB(totalEstFee)})`
+      : `DCA Rebalance Plan (Budget ${fmtTHB(budgetTHB)} · FX ฿${effFx.toFixed(2)} · Est. Fee ~${fmtTHB(totalEstFee)})`;
     const lines = actions.map((r) => {
       const verb = r.actionTHB > 0 ? (th ? 'ซื้อ' : 'BUY') : th ? 'ลด' : 'TRIM';
-      const usd = data.latestFx > 0 ? ` (~$${(Math.abs(r.actionTHB) / data.latestFx).toFixed(1)})` : '';
+      const usd = effFx > 0 ? ` (~$${(Math.abs(r.actionTHB) / effFx).toFixed(1)})` : '';
       return `• ${verb} ${r.symbol}: ${fmtTHB(Math.abs(r.actionTHB))}${r.currency !== 'THB' ? usd : ''} (${r.curPct.toFixed(1)}% → ${r.afterPct.toFixed(1)}%)`;
     });
     try {
@@ -260,7 +346,8 @@ export function RebalancePage() {
     return {
       tooltip: {
         ...shadowTooltip(theme),
-        valueFormatter: (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}% (${v >= 0 ? (th ? 'เกินเป้า' : 'Over') : th ? 'ต่ำกว่าเป้า' : 'Under'})`,
+        valueFormatter: (v: number) =>
+          `${v >= 0 ? '+' : ''}${v.toFixed(1)}% (${v >= 0 ? (th ? 'เกินเป้า' : 'Over') : th ? 'ต่ำกว่าเป้า' : 'Under'})`,
       },
       grid: { left: 8, right: 44, top: 14, bottom: 22, containLabel: true },
       xAxis: {
@@ -306,7 +393,7 @@ export function RebalancePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sideVisual, rows, data.totalValueTHB, budgetTHB, theme, th, locale, logoVer]);
 
-  const buysCount = rows.filter((r) => r.actionTHB > 50).length;
+  const buysCount = rows.filter((r) => Math.abs(r.actionTHB) >= Math.max(1, minOrderTHB)).length;
   const hasDrift = rows.some((r) => Math.abs(r.driftPct) >= 0.2);
 
   return (
@@ -318,8 +405,8 @@ export function RebalancePage() {
           </h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
             {th
-              ? 'ตั้งสัดส่วนเป้าหมายรายตัว ดูกราฟความเบี่ยงเบน (Drift) และสร้างโพยคำสั่งซื้อ DCA รอบนี้ได้ทันที'
-              : 'Set target allocation weights, visualize allocation drift, and copy exact DCA buy orders.'}
+              ? 'ตั้งสัดส่วน 0–100% ได้อิสระ ตั้งกรอบ Drift Band, ขั้นต่ำต่อไม้, ค่าคอม/เรท FX และบันทึกหลายแผนเทียบกันได้'
+              : 'Set free 0–100% targets, drift tolerance bands, min order sizes, custom FX/fees, and save multiple plans.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -342,6 +429,50 @@ export function RebalancePage() {
         </div>
       </div>
 
+      {/* Saved Rebalance Plans Strip */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-border/75 bg-card/70 p-1 pl-3">
+          <input
+            type="text"
+            value={planName}
+            onChange={(e) => setPlanName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && savePlan()}
+            placeholder={th ? 'บันทึกแผนนี้ (เช่น แผนช้อนช่วงตลาดลง)' : 'Save plan (e.g. Dip-Buy Plan)'}
+            className="h-7 w-48 bg-transparent text-xs outline-none sm:w-56"
+          />
+          <button
+            type="button"
+            onClick={savePlan}
+            className="inline-flex h-7 items-center gap-1 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition hover:brightness-110"
+          >
+            <BookmarkPlus className="size-3.5" aria-hidden />
+            {th ? 'บันทึกแผน' : 'Save'}
+          </button>
+        </div>
+        {savedPlans.map((p) => (
+          <span
+            key={p.id}
+            className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-card px-2.5 py-1 text-xs"
+          >
+            <button type="button" onClick={() => loadPlan(p)} className="font-medium hover:text-primary">
+              {p.name}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = savedPlans.filter((x) => x.id !== p.id);
+                setSavedPlans(next);
+                writePref(PLANS_KEY, next);
+              }}
+              className="rounded-full p-0.5 text-muted-foreground hover:text-negative"
+              aria-label={`Delete ${p.name}`}
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        ))}
+      </div>
+
       {/* Controls Bento */}
       <div className="grid gap-4 md:grid-cols-3">
         <MotionCard delay={0.03} className="space-y-2 p-5">
@@ -351,7 +482,7 @@ export function RebalancePage() {
           <input
             type="number"
             min={0}
-            step={1000}
+            step="any"
             value={budgetTHB}
             onChange={(e) => {
               const val = Math.max(0, Number(e.target.value) || 0);
@@ -405,9 +536,7 @@ export function RebalancePage() {
                   onClick={() => setMode(opt.id)}
                   className={cn(
                     'relative rounded-xl border px-3 py-2.5 text-left text-xs transition-colors',
-                    active
-                      ? 'border-primary/80 text-foreground'
-                      : 'border-border/75 text-muted-foreground hover:bg-muted',
+                    active ? 'border-primary/80 text-foreground' : 'border-border/75 text-muted-foreground hover:bg-muted',
                   )}
                 >
                   {active && (
@@ -434,7 +563,11 @@ export function RebalancePage() {
             <span>{th ? 'มูลค่าหลังเติมเงิน' : 'After New DCA'}</span>
             <span className="num font-bold text-primary">{fmtTHB(data.totalValueTHB + budgetTHB)}</span>
           </div>
-          <div className="flex items-center justify-between border-t border-border/60 pt-2.5 text-xs">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>{th ? `ค่าธรรมเนียมประมาณการ (${feePct}%)` : `Est. Fees (${feePct}%)`}</span>
+            <span className="num font-semibold text-foreground">{fmtTHB(Math.round(totalEstFee))}</span>
+          </div>
+          <div className="flex items-center justify-between border-t border-border/60 pt-2 text-xs">
             <span className="text-muted-foreground">{th ? 'ผลรวมสัดส่วนเป้าหมาย' : 'Target Total'}</span>
             <div className="flex items-center gap-2">
               <span
@@ -459,6 +592,100 @@ export function RebalancePage() {
           </div>
         </MotionCard>
       </div>
+
+      {/* Pro Execution Parameters Drawer */}
+      <Disclosure
+        variant="editorial"
+        title={
+          <span className="inline-flex items-center gap-2 text-xs font-semibold">
+            <SlidersHorizontal className="size-3.5 text-primary" aria-hidden />
+            {th
+              ? `เงื่อนไขคำสั่งซื้อแบบละเอียด (Drift Band ±${driftBandPct}% · ขั้นต่ำ ฿${minOrderTHB} · ค่าคอม ${feePct}% · เรท ฿${effFx.toFixed(2)})`
+              : `Execution Rules (Drift ±${driftBandPct}% · Min ฿${minOrderTHB} · Fee ${feePct}% · FX ฿${effFx.toFixed(2)})`}
+          </span>
+        }
+      >
+        <div className="grid gap-3 pt-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1">
+            <span className="block text-muted-foreground">
+              {th ? 'Drift Tolerance Band (±%)' : 'Drift Tolerance Band (±%)'}
+            </span>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              step="0.5"
+              value={driftBandPct}
+              onChange={(e) => setDriftBandPct(Math.max(0, Number(e.target.value) || 0))}
+              className="num h-9 w-full rounded-lg border bg-background px-2.5 font-semibold"
+              data-unmasked
+            />
+            <span className="block text-[10px] text-muted-foreground">
+              {th ? 'ถ้าเบี่ยงเบนไม่เกินกรอบนี้จะข้ามไม่ซื้อ/ขาย' : 'Skip trades within ±band'}
+            </span>
+          </label>
+          <label className="space-y-1">
+            <span className="block text-muted-foreground">
+              {th ? 'ยอดซื้อขั้นต่ำต่อไม้ (THB)' : 'Minimum Order Size (THB)'}
+            </span>
+            <input
+              type="number"
+              min={0}
+              step="any"
+              value={minOrderTHB}
+              onChange={(e) => setMinOrderTHB(Math.max(0, Number(e.target.value) || 0))}
+              className="num h-9 w-full rounded-lg border bg-background px-2.5 font-semibold"
+            />
+            <span className="block text-[10px] text-muted-foreground">
+              {th ? 'ต่ำกว่านี้จะปัดงบไปสมทบตัวอื่นอัตโนมัติ' : 'Tiny orders roll into other buys'}
+            </span>
+          </label>
+          <label className="space-y-1">
+            <span className="block text-muted-foreground">
+              {th ? 'ค่าธรรมเนียมเทรด (%)' : 'Trading Commission (%)'}
+            </span>
+            <input
+              type="number"
+              min={0}
+              max={10}
+              step="0.01"
+              value={feePct}
+              onChange={(e) => setFeePct(Math.max(0, Number(e.target.value) || 0))}
+              className="num h-9 w-full rounded-lg border bg-background px-2.5 font-semibold"
+              data-unmasked
+            />
+            <span className="block text-[10px] text-muted-foreground">
+              {th ? 'ค่าเริ่มต้น Dime ~0.16%' : 'Default ~0.16%'}
+            </span>
+          </label>
+          <label className="space-y-1">
+            <span className="flex items-center justify-between text-muted-foreground">
+              <span>{th ? 'อัตราแลกเปลี่ยน USD/THB' : 'Custom USD/THB FX'}</span>
+              {fxOverride !== null && (
+                <button
+                  type="button"
+                  onClick={() => setFxOverride(null)}
+                  className="text-[10px] text-primary hover:underline"
+                >
+                  {th ? 'ใช้ล่าสุด' : 'Reset'}
+                </button>
+              )}
+            </span>
+            <input
+              type="number"
+              min={1}
+              step="0.05"
+              value={effFx}
+              onChange={(e) => setFxOverride(Math.max(1, Number(e.target.value) || 34))}
+              className="num h-9 w-full rounded-lg border bg-background px-2.5 font-semibold"
+              data-unmasked
+            />
+            <span className="block text-[10px] text-muted-foreground">
+              {th ? 'ใช้แปลงเป็นประมาณการ USD ในโพยซื้อ' : 'Used to estimate USD order amounts'}
+            </span>
+          </label>
+        </div>
+      </Disclosure>
 
       {/* Dual Visual Analytics Studio */}
       {!data.loading && rows.length > 0 && (
@@ -566,7 +793,7 @@ export function RebalancePage() {
         </Button>
       </div>
 
-      {/* Allocation Table with inline weight slider */}
+      {/* Allocation Table with full 0-100% weight slider + precise decimal input */}
       <MotionCard delay={0.14} className="overflow-hidden p-0">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -575,16 +802,16 @@ export function RebalancePage() {
                 <th className="px-4 py-3 font-medium">{th ? 'หุ้น' : 'Ticker'}</th>
                 <th className="px-4 py-3 font-medium">{th ? 'มูลค่าปัจจุบัน' : 'Current Value'}</th>
                 <th className="px-4 py-3 font-medium">{th ? 'สัดส่วนจริง vs เป้าหมาย' : 'Actual vs Target'}</th>
-                <th className="w-48 px-4 py-3 font-medium">{th ? 'ปรับเป้าหมาย (%)' : 'Target Weight (%)'}</th>
+                <th className="w-52 px-4 py-3 font-medium">{th ? 'ปรับเป้าหมาย (0–100%)' : 'Target Weight (0–100%)'}</th>
                 <th className="px-4 py-3 text-right font-medium">{th ? 'คำแนะนำรอบนี้' : 'Action (THB / USD)'}</th>
                 <th className="px-4 py-3 text-right font-medium">{th ? 'หลังปรับ' : 'After'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
               {rows.map((r) => {
-                const isBuy = r.actionTHB > 50;
-                const isSell = r.actionTHB < -50;
-                const usdAmt = data.latestFx > 0 ? r.actionTHB / data.latestFx : 0;
+                const isBuy = r.actionTHB >= Math.max(1, minOrderTHB);
+                const isSell = r.actionTHB <= -Math.max(1, minOrderTHB);
+                const usdAmt = effFx > 0 ? r.actionTHB / effFx : 0;
                 return (
                   <tr key={r.symbol} className="transition-colors hover:bg-muted/30">
                     <td className="px-4 py-3">
@@ -643,26 +870,27 @@ export function RebalancePage() {
                         <input
                           type="range"
                           min={0}
-                          max={50}
+                          max={100}
                           step={0.5}
-                          value={Math.min(50, r.rawTargetPct)}
+                          value={Math.min(100, r.rawTargetPct)}
                           aria-label={`${r.symbol} target %`}
                           onChange={(e) => {
                             persistTargets({ ...targets, [r.symbol]: Number(e.target.value) });
                           }}
-                          className="h-1.5 w-20 accent-primary"
+                          className="h-1.5 w-24 accent-primary"
                         />
                         <input
                           type="number"
                           min={0}
                           max={100}
-                          step={0.5}
+                          step="any"
                           value={r.rawTargetPct}
                           onChange={(e) => {
                             const v = Math.max(0, Math.min(100, Number(e.target.value) || 0));
                             persistTargets({ ...targets, [r.symbol]: v });
                           }}
                           className="num h-8 w-16 rounded-lg border bg-background px-2 text-xs font-semibold"
+                          data-unmasked
                         />
                       </div>
                     </td>
@@ -681,6 +909,10 @@ export function RebalancePage() {
                       ) : isSell ? (
                         <span className="num inline-flex items-center rounded-lg bg-negative/15 px-2.5 py-1 text-xs font-semibold text-negative">
                           {th ? 'ลด' : 'TRIM'} {fmtTHB(Math.abs(r.actionTHB))}
+                        </span>
+                      ) : r.inBand ? (
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                          {th ? `อยู่ในกรอบ ±${driftBandPct}%` : `In ±${driftBandPct}% band`}
                         </span>
                       ) : (
                         <span className="text-xs text-muted-foreground">{th ? 'ถือไว้' : 'Hold'}</span>

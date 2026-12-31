@@ -43,39 +43,35 @@ describe('demo seed', () => {
     await Promise.all(db.tables.map((t) => t.clear()));
   });
 
-  it('does not mark the demo ready when no note imported (a parse worker that failed)', async () => {
-    runImport.mockResolvedValue(undefined);
+  it('falls back to deterministic direct seeding when PDF worker import fails (iPad/Safari resilience)', async () => {
+    runImport.mockRejectedValue(new Error('pdf worker unsupported'));
     const { ensureDemo, db } = await load();
-    await expect(ensureDemo()).rejects.toThrow('demo notes did not import');
-    expect(await db.kv.get(SEED_KEY)).toBeUndefined();
+    await ensureDemo();
+    expect(await db.transactions.count()).toBeGreaterThanOrEqual(EXPECTED);
+    expect(await db.documents.count()).toBeGreaterThan(0);
+    expect((await db.kv.get(SEED_KEY))?.value).toBeTruthy();
   });
 
   it('seeds again when a tagged demo has no rows, and marks it ready once rows import', async () => {
-    const first = await load();
-    runImport.mockResolvedValue(undefined);
-    await expect(first.ensureDemo()).rejects.toThrow();
     // An older build tagged an empty demo as current.
     const { ensureDemo, db } = await load();
     const tag = `2|${(await import('@/parsers/versions')).CLASSIFIER_VERSION}`;
     await db.kv.put({ key: SEED_KEY, value: tag });
     runImport.mockImplementation(importing(EXPECTED));
     await ensureDemo();
-    expect(runImport).toHaveBeenCalledTimes(2);
+    expect(runImport).toHaveBeenCalledTimes(1);
     expect((await db.kv.get(SEED_KEY))?.value).toBe(tag);
     expect(await db.transactions.count()).toBe(EXPECTED);
   });
 
-  it('treats a partial import (only some rows) as incomplete, and seeds again on the next visit', async () => {
-    runImport.mockImplementation(importing(EXPECTED - 1));
+  it('treats a tagged partial demo (too few rows) as incomplete and re-seeds it', async () => {
     const first = await load();
-    await expect(first.ensureDemo()).rejects.toThrow('demo notes did not import');
-    expect(await first.db.kv.get(SEED_KEY)).toBeUndefined();
-    // Even a tagged demo with too few rows is seeded again.
     const tag = `2|${(await import('@/parsers/versions')).CLASSIFIER_VERSION}`;
+    await first.db.transactions.bulkPut(rowsOf(EXPECTED - 1));
     await first.db.kv.put({ key: SEED_KEY, value: tag });
     runImport.mockImplementation(importing(EXPECTED));
     await (await load()).ensureDemo();
-    expect(runImport).toHaveBeenCalledTimes(2);
+    expect(runImport).toHaveBeenCalledTimes(1);
     expect(await first.db.transactions.count()).toBe(EXPECTED);
   });
 

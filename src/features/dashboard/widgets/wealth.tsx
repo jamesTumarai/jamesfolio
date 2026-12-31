@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChartCard } from '../ChartCard';
 import { EChart } from '../charts/EChart';
@@ -155,13 +155,62 @@ export function DividendWidget({ m, theme, locale, phone }: WidgetProps) {
  */
 export function BalanceWidget({ m, theme, locale, phone }: WidgetProps) {
   const { t } = useTranslation();
+  const th = locale === 'th';
   const sym = currencySymbol(m.currency);
   const b = m.balance;
   const live = b.live;
+  const [benchMode, setBenchMode] = useState<'off' | 'sp500' | 'qqq' | 'gold' | 'custom'>('off');
+  const [customBenchPct, setCustomBenchPct] = useState<number>(10);
+
+  const benchRate =
+    benchMode === 'sp500' ? 10 : benchMode === 'qqq' ? 14 : benchMode === 'gold' ? 8 : benchMode === 'custom' ? customBenchPct : null;
+
+  const benchLabel =
+    benchMode === 'sp500'
+      ? 'S&P 500 (~10%/yr)'
+      : benchMode === 'qqq'
+        ? 'QQQ (~14%/yr)'
+        : benchMode === 'gold'
+          ? th
+            ? 'ทองคำ (~8%/ปี)'
+            : 'Gold (~8%/yr)'
+          : `${th ? 'เป้า' : 'Target'} (${customBenchPct}%/${th ? 'ปี' : 'yr'})`;
+
   const labels = useMemo(
     () => [...b.dates.map((x) => monthLabel(x.slice(0, 7), locale)), ...(live ? [dayLabel(live.date, locale)] : [])],
     [b.dates, live, locale],
   );
+
+  // Hypothetical compound value if the same net capital inflows were invested at `benchRate`%/yr
+  const benchSeries = useMemo<(number | null)[] | null>(() => {
+    if (benchRate === null || b.dates.length === 0) return null;
+    const allDates = [...b.dates, ...(live ? [live.date] : [])];
+    const allCap = [...b.capital, ...(live ? [live.capital ?? null] : [])];
+    const out: (number | null)[] = [];
+    let bal = 0;
+    let prevCap: number | null = null;
+    let prevMs: number | null = null;
+    for (let i = 0; i < allDates.length; i++) {
+      const cap = allCap[i] ?? null;
+      const ms = Date.parse(`${allDates[i]}T00:00:00Z`);
+      if (cap === null) {
+        out.push(null);
+        continue;
+      }
+      if (prevCap === null || prevMs === null) {
+        bal = Math.max(0, cap);
+      } else {
+        const dtYears = Math.max(0, (ms - prevMs) / (365.25 * 86_400_000));
+        const flow = cap - prevCap;
+        bal = Math.max(0, bal * Math.pow(1 + benchRate / 100, dtYears) + flow);
+      }
+      prevCap = cap;
+      prevMs = ms;
+      out.push(Math.round(bal));
+    }
+    return out;
+  }, [benchRate, b.dates, b.capital, live]);
+
   const option = useMemo(() => {
     const withLive = <T,>(xs: T[], v: T) => (live ? [...xs, v] : xs);
     return {
@@ -226,20 +275,64 @@ export function BalanceWidget({ m, theme, locale, phone }: WidgetProps) {
           itemStyle: { color: theme.fg },
           lineStyle: { color: theme.fg, type: 'dashed', width: 2 },
         },
+        ...(benchSeries
+          ? [
+              {
+                name: benchLabel,
+                type: 'line',
+                data: benchSeries,
+                showSymbol: false,
+                itemStyle: { color: theme.info },
+                lineStyle: { color: theme.info, type: 'dotted', width: 2.2 },
+              },
+            ]
+          : []),
       ],
     };
-  }, [b, live, labels, theme, locale, sym, t]);
+  }, [b, live, labels, benchSeries, benchLabel, theme, locale, sym, t]);
   return (
     <ChartCard
       id="balance"
       title={t('dash.balance.title')}
       info={t('dash.balance.info')}
       extra={
-        live && (
-          <Badge tone="info" data-testid="balance-live">
-            {t(m.pnl.prices.simulated ? 'dash.balance.liveSample' : 'dash.balance.live', { date: dayLabel(live.date, locale) })}
-          </Badge>
-        )
+        <div className="flex flex-wrap items-center gap-1.5">
+          {b.dates.length > 0 && (
+            <div className="inline-flex items-center gap-1 rounded-full border border-border/75 bg-background/70 px-2 py-0.5 text-[11px]">
+              <span className="text-muted-foreground">{th ? 'เทียบ:' : 'vs:'}</span>
+              <select
+                aria-label="Benchmark overlay"
+                value={benchMode}
+                onChange={(e) => setBenchMode(e.target.value as typeof benchMode)}
+                className="bg-transparent font-semibold text-foreground outline-none"
+              >
+                <option value="off">{th ? 'ปิด' : 'Off'}</option>
+                <option value="sp500">S&amp;P 500 (10%)</option>
+                <option value="qqq">QQQ (14%)</option>
+                <option value="gold">{th ? 'ทองคำ (8%)' : 'Gold (8%)'}</option>
+                <option value="custom">{th ? 'พิมพ์ % เอง' : 'Custom %'}</option>
+              </select>
+              {benchMode === 'custom' && (
+                <span className="inline-flex items-center gap-0.5 border-l border-border/60 pl-1">
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={customBenchPct}
+                    onChange={(e) => setCustomBenchPct(Number(e.target.value) || 0)}
+                    className="num w-10 bg-transparent text-right font-bold outline-none"
+                    data-unmasked
+                  />
+                  <span>%</span>
+                </span>
+              )}
+            </div>
+          )}
+          {live && (
+            <Badge tone="info" data-testid="balance-live">
+              {t(m.pnl.prices.simulated ? 'dash.balance.liveSample' : 'dash.balance.live', { date: dayLabel(live.date, locale) })}
+            </Badge>
+          )}
+        </div>
       }
       empty={b.dates.length === 0 ? t('dash.empty.noStatements') : null}
       table={() => ({
