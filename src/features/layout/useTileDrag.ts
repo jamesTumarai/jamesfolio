@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Pointer
 const EDGE = 80;
 const LIFT = 'scale(1.02)';
 const SETTLE_MS = 220;
+const HOLD_MS = 350;
+const HOLD_SLOP = 6;
 const EASE = 'cubic-bezier(.2,.8,.2,1)';
 
 interface Session {
@@ -31,6 +33,7 @@ export interface TileDrag {
   dragId: string | null;
   /** Put on each tile: starts a drag (mouse anywhere on the tile, touch and pen only from `[data-drag-handle]`). */
   onPointerDown(e: PointerEvent<HTMLElement>, id: string): void;
+  onHoldDown(e: PointerEvent<HTMLElement>, id: string): void;
 }
 
 /**
@@ -49,6 +52,7 @@ export function useTileDrag(
   const [dragId, setDragId] = useState<string | null>(null);
   const session = useRef<Session | null>(null);
   const settleTimer = useRef<number | undefined>(undefined);
+  const cancelHold = useRef<(() => void) | null>(null);
   const onMoveRef = useRef(onMove);
   const onDropRef = useRef(onDrop);
   const positions = useRef(new Map<string, { x: number; y: number }>());
@@ -112,20 +116,15 @@ export function useTileDrag(
 
   useEffect(
     () => () => {
+      cancelHold.current?.();
       end();
       window.clearTimeout(settleTimer.current);
     },
     [end],
   );
 
-  const onPointerDown = useCallback(
-    (e: PointerEvent<HTMLElement>, id: string) => {
-      if (e.button !== 0 || session.current) return;
-      const target = e.target as HTMLElement;
-      if (target.closest('button, a, input, select')) return;
-      if (e.pointerType !== 'mouse' && !target.closest('[data-drag-handle]')) return;
-      e.preventDefault();
-      const el = e.currentTarget;
+  const start = useCallback(
+    (el: HTMLElement, id: string, x: number, y: number) => {
       const r = el.getBoundingClientRect();
       // Each frame: scroll near the edges, follow the pointer, and move into the tile under it.
       function frame() {
@@ -174,10 +173,10 @@ export function useTileDrag(
       session.current = {
         id,
         el,
-        offX: e.clientX - r.left,
-        offY: e.clientY - r.top,
-        px: e.clientX,
-        py: e.clientY,
+        offX: x - r.left,
+        offY: y - r.top,
+        px: x,
+        py: y,
         dirty: false,
         last: null,
         raf: requestAnimationFrame(frame),
@@ -193,5 +192,47 @@ export function useTileDrag(
     [end, gridRef, place],
   );
 
-  return { dragId, onPointerDown };
+  const onPointerDown = useCallback(
+    (e: PointerEvent<HTMLElement>, id: string) => {
+      if (e.button !== 0 || session.current) return;
+      const target = e.target as HTMLElement;
+      if (target.closest('button, a, input, select')) return;
+      if (e.pointerType !== 'mouse' && !target.closest('[data-drag-handle]')) return;
+      e.preventDefault();
+      start(e.currentTarget, id, e.clientX, e.clientY);
+    },
+    [start],
+  );
+
+  const onHoldDown = useCallback(
+    (e: PointerEvent<HTMLElement>, id: string) => {
+      if (e.button !== 0 || e.pointerType !== 'mouse' || session.current) return;
+      if ((e.target as HTMLElement).closest('button, a, input, select, textarea, label')) return;
+      cancelHold.current?.();
+      const el = e.currentTarget;
+      const { clientX: x, clientY: y } = e;
+      const move = (ev: globalThis.PointerEvent) => {
+        if (Math.hypot(ev.clientX - x, ev.clientY - y) > HOLD_SLOP) stop();
+      };
+      const timer = window.setTimeout(() => {
+        stop();
+        window.getSelection()?.removeAllRanges();
+        start(el, id, x, y);
+      }, HOLD_MS);
+      function stop() {
+        window.clearTimeout(timer);
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', stop);
+        window.removeEventListener('pointercancel', stop);
+        cancelHold.current = null;
+      }
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', stop);
+      window.addEventListener('pointercancel', stop);
+      cancelHold.current = stop;
+    },
+    [start],
+  );
+
+  return { dragId, onPointerDown, onHoldDown };
 }

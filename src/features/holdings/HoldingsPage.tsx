@@ -20,6 +20,7 @@ import { axisLabelFmt, axisStyle, compact, money, shadowTooltip, tooltipStyle } 
 import { toast } from '@/components/ui/toast';
 import { readPref } from '@/lib/safeStorage';
 import { cn } from '@/lib/cn';
+import { PriceDate, PriceUpdateButton, StalePriceStrip } from './LatestPrice';
 
 type CurrencyView = 'THB' | 'USD';
 type SortKey = 'weight' | 'returnPct' | 'unrealized' | 'value' | 'symbol';
@@ -377,6 +378,7 @@ export function HoldingsPage() {
               { value: 'USD', label: 'USD ($)' },
             ]}
           />
+          <PriceUpdateButton data={data} locale={locale} />
           <button
             type="button"
             onClick={exportCsv}
@@ -394,6 +396,8 @@ export function HoldingsPage() {
           </Link>
         </div>
       </div>
+
+      <StalePriceStrip data={data} locale={locale} />
 
       {/* Asymmetric Bento KPI Row */}
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1fr]">
@@ -754,6 +758,7 @@ export function HoldingsPage() {
                     <td className="num px-4 py-3.5 text-right font-medium">
                       {pSym}
                       {p.priceCcy.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      <PriceDate p={p} locale={locale} />
                     </td>
                     <td className="num px-4 py-3.5 text-right text-muted-foreground">{fmtVal(costShown)}</td>
                     <td className="num px-4 py-3.5 text-right font-semibold">{fmtVal(valShown)}</td>
@@ -821,6 +826,7 @@ export function HoldingsPage() {
                     {p.currency === 'THB' ? '฿' : '$'}
                     {p.avgCostCcy.toFixed(2)}
                   </p>
+                  <PriceDate p={p} locale={locale} />
                 </div>
               </div>
               <div className="text-right">

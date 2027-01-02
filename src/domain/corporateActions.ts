@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import type { ISODate, StatementHolding, Transaction } from './types';
 import { CLOSES, OPENS, type Split } from './lots';
+import { isOtherBroker } from './otherBroker';
 import { holdingsCheck, type HoldingFinding, type HoldingsCheck, type SplitRatio } from './checks/holdingsCheck';
 
 /**
@@ -125,7 +126,7 @@ export function detectCorporateActions(
   const involved = new Set(
     findings.flatMap((f) => (f.kind === 'SPLIT' ? [f.symbol] : f.kind === 'RENAME' ? [f.oldSymbol, f.newSymbol] : [])),
   );
-  const relevant = transactions.filter((t) => involved.has(t.symbol));
+  const relevant = transactions.filter((t) => involved.has(t.symbol) && !isOtherBroker(t.documentId));
   const actions: CorporateAction[] = [];
   for (const f of findings) {
     if (f.kind !== 'SPLIT' && f.kind !== 'RENAME') continue;

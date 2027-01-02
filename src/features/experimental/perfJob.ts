@@ -321,7 +321,7 @@ async function bulkPhase(
     const rows = new Map<string, WeeklyRows>();
     for (const [symbol, r] of fresh) {
       const w = want.get(symbol);
-      rows.set(symbol, await storeWeeks(symbol, 'none', r, o.today, w?.firstFrom, w?.exchange));
+      rows.set(symbol, await storeWeeks(symbol, 'none', r, o.today, w?.firstFrom, w?.exchange, o.todayNY));
     }
     return { rows, requests, error: null };
   } catch (e) {

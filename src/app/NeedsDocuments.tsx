@@ -14,6 +14,7 @@ export type NeedsDocPage =
   | 'dividends'
   | 'rebalance'
   | 'simulator'
+  | 'insurance'
   | 'goals'
   | 'recap'
   | 'risk'
@@ -30,6 +31,7 @@ export const NEEDS_DOCUMENTS = new Set<string>([
   'dividends',
   'rebalance',
   'simulator',
+  'insurance',
   'goals',
   'recap',
   'risk',

@@ -103,7 +103,7 @@ export interface Unrealized {
 }
 
 /** Latest FX among all positions' last trades, as the default valuation rate. */
-function latestFx(positions: readonly Position[]): DecStr | null {
+export function latestFx(positions: readonly Position[]): DecStr | null {
   let best: Position | null = null;
   for (const p of positions) {
     if (p.lastFx && (!best || p.lastTradeDate > best.lastTradeDate)) best = p;

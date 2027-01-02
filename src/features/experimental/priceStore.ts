@@ -20,6 +20,8 @@ export interface PriceSeriesRow {
   rows: [ISODate, number][];
   /** The provider has no such symbol (or not on the free plan): not asked again until the store is cleared. */
   missing?: true;
+  at?: number;
+  closeAt?: number;
 }
 
 type PriceDB = Dexie & { series: EntityTable<PriceSeriesRow, 'key'> };
@@ -59,6 +61,19 @@ export async function writeSeries(row: PriceSeriesRow): Promise<void> {
   }
 }
 
+export function hasNewer(stored: PriceSeriesRow | undefined, day: ISODate, at = 0): boolean {
+  const last = stored?.rows.at(-1)?.[0];
+  return !!last && (last > day || (last === day && (stored?.at ?? 0) > at));
+}
+
+export async function writeSeriesMany(rows: readonly PriceSeriesRow[]): Promise<void> {
+  try {
+    await priceDb().series.bulkPut([...rows]);
+  } catch {
+    return;
+  }
+}
+
 /** How many series are stored (0: nothing to clear). */
 export async function countPrices(): Promise<number> {
   return priceDb().series.count();
@@ -69,7 +84,7 @@ export async function newestFetchDay(): Promise<ISODate | null> {
   try {
     let newest: ISODate | null = null;
     await priceDb().series.each((s) => {
-      if (!s.missing && (newest === null || s.fetchedOn > newest)) newest = s.fetchedOn;
+      if (!s.missing && !s.key.endsWith('|quote') && (newest === null || s.fetchedOn > newest)) newest = s.fetchedOn;
     });
     return newest;
   } catch {

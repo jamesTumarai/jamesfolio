@@ -1,4 +1,7 @@
 import type { SourceDocument, Transaction, TxType } from '@/domain/types';
+import type { Dividend } from '@/domain/tax/types';
+import { parseOptionSymbol } from '@/domain/options';
+import { SHARES_PER_CONTRACT } from '@/domain/insurance';
 
 export interface CsvTable {
   headers: string[];
@@ -29,6 +32,8 @@ export interface ManualTradeDraft {
   fx: number;
   note?: string;
 }
+
+export type DividendDraft = Pick<Dividend, 'symbol' | 'payDate' | 'grossUSD' | 'whtUSD' | 'fxAtPay' | 'note'>;
 
 /** RFC-4180 aware CSV parser (handles quoted commas, escaped quotes, BOM, CRLF/LF). */
 export function parseCsv(text: string): CsvTable {
@@ -117,6 +122,8 @@ function normalizeSide(raw: string): 'BUY' | 'SEL' | null {
   return null;
 }
 
+const isDividendRow = (raw: string): boolean => /^(DIV|ปันผล|เงินปันผล)/i.test(raw.trim());
+
 function cleanNumber(raw: string | undefined): number {
   if (!raw) return 0;
   const cleaned = raw.replace(/[฿$,\s]/g, '');
@@ -128,18 +135,37 @@ export function mapCsvRowsToDrafts(
   rows: string[][],
   mapping: CsvMapping,
   defaultFx = 34,
-): { drafts: ManualTradeDraft[]; skipped: number } {
+): { drafts: ManualTradeDraft[]; dividends: DividendDraft[]; skipped: number } {
   const drafts: ManualTradeDraft[] = [];
+  const dividends: DividendDraft[] = [];
   let skipped = 0;
 
   for (const r of rows) {
     const get = (idx: number) => (idx >= 0 ? (r[idx] ?? '') : '');
     const tradeDate = normalizeIsoDate(get(mapping.date));
     const symbol = get(mapping.symbol).trim().toUpperCase();
+    if (isDividendRow(get(mapping.type))) {
+      const gross = Math.abs(cleanNumber(get(mapping.units)) || 1) * Math.abs(cleanNumber(get(mapping.price)));
+      const wht = Math.abs(cleanNumber(get(mapping.fee)));
+      const thb = get(mapping.currency).trim().toUpperCase() === 'THB';
+      if (!tradeDate || !symbol || thb || !(gross > 0) || wht > gross) skipped += 1;
+      else {
+        dividends.push({
+          symbol,
+          payDate: tradeDate,
+          grossUSD: gross.toFixed(2),
+          whtUSD: wht.toFixed(2),
+          fxAtPay: String(cleanNumber(get(mapping.fx)) || defaultFx),
+          note: get(mapping.note).trim() || undefined,
+        });
+      }
+      continue;
+    }
     const side = mapping.type >= 0 ? normalizeSide(get(mapping.type)) : 'BUY';
     const rawUnits = cleanNumber(get(mapping.units));
     const units = Math.abs(rawUnits);
-    const unitPrice = Math.abs(cleanNumber(get(mapping.price)));
+    const multiplier = parseOptionSymbol(symbol) ? SHARES_PER_CONTRACT : 1;
+    const unitPrice = Math.abs(cleanNumber(get(mapping.price))) * multiplier;
     if (!tradeDate || !symbol || !side || !(units > 0) || !(unitPrice > 0)) {
       skipped += 1;
       continue;
@@ -152,8 +178,24 @@ export function mapCsvRowsToDrafts(
     const note = get(mapping.note).trim() || undefined;
     drafts.push({ tradeDate, symbol, type: side, market, units, unitPrice, fee, currency, fx, note });
   }
-  return { drafts, skipped };
+  return { drafts, dividends, skipped };
 }
+
+export function dropAlreadyImported<T>(rows: readonly T[], stored: readonly T[], keyOf: (row: T) => string): T[] {
+  const left = new Map<string, number>();
+  for (const r of stored) left.set(keyOf(r), (left.get(keyOf(r)) ?? 0) + 1);
+  return rows.filter((r) => {
+    const n = left.get(keyOf(r)) ?? 0;
+    if (n > 0) left.set(keyOf(r), n - 1);
+    return n === 0;
+  });
+}
+
+export const tradeRowKey = (t: Pick<Transaction, 'tradeDate' | 'symbol' | 'type' | 'units' | 'unitPrice'>): string =>
+  [t.tradeDate, t.symbol, t.type, Number(t.units), Number(t.unitPrice)].join('|');
+
+export const dividendRowKey = (d: Pick<Dividend, 'payDate' | 'symbol' | 'grossUSD'>): string =>
+  [d.payDate, d.symbol, Number(d.grossUSD)].join('|');
 
 export function buildManualTransaction(draft: ManualTradeDraft, documentId: string, idx: number): Transaction {
   const uid = `manual_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
@@ -165,6 +207,7 @@ export function buildManualTransaction(draft: ManualTradeDraft, documentId: stri
   const totalCcy = draft.type === 'BUY' ? grossCcy + feeCcy : Math.max(0, grossCcy - feeCcy);
   const totalTHB = totalCcy * fx;
   const type: TxType = draft.type;
+  const option = parseOptionSymbol(draft.symbol);
 
   return {
     id: uid,
@@ -173,7 +216,8 @@ export function buildManualTransaction(draft: ManualTradeDraft, documentId: stri
     documentId,
     orderId: `MAN${String(idx + 1).padStart(4, '0')}`,
     market: draft.market,
-    instrument: 'STOCK',
+    instrument: option ? 'OPTION' : 'STOCK',
+    ...(option ? { option } : {}),
     tradeDate: draft.tradeDate,
     settlementDate: draft.tradeDate,
     type,
@@ -220,4 +264,6 @@ export const CSV_TEMPLATE = [
   '2026-01-15,VOO,BUY,1.5,540.25,0.50,USD,33.80,Monthly DCA',
   '2026-02-15,NVDA,BUY,5,132.00,0.45,USD,34.10,Dip buy',
   '2026-03-10,AAPL,SEL,2,228.50,0.35,USD,33.90,Trim position',
+  '2026-03-12,AAPL270319P00200000,BUY,1,4.10,0.50,USD,33.90,Option: price per share',
+  '2026-03-31,AAPL,DIV,2,0.26,0.08,USD,33.90,Dividend: per share; fee = tax withheld',
 ].join('\n');

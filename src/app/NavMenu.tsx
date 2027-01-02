@@ -22,6 +22,7 @@ import {
   Sparkles,
   Table2,
   Target,
+  Umbrella,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
@@ -165,6 +166,16 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         labelEn: 'Sell & Tax Simulator',
         descTh: 'เทียบกำไร FIFO vs ถัวเฉลี่ยก่อนขายจริง',
         descEn: 'What-if gain & Thai tax estimate',
+      },
+      {
+        to: '/tools/insurance',
+        key: 'insurance',
+        icon: Umbrella,
+        labelTh: 'ประกันพอร์ตด้วย Put',
+        labelEn: 'Portfolio Insurance',
+        descTh: 'ดูว่าถ้าหุ้นลง พอร์ตเหลือเท่าไรเมื่อมี put',
+        descEn: 'What a put saves if the stock falls',
+        isNew: true,
       },
       {
         to: '/tools/risk',

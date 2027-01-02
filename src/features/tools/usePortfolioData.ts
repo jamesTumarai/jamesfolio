@@ -14,6 +14,10 @@ import {
 import type { SourceDocument, Transaction } from '@/domain/types';
 import type { Dividend, ThaiDividend } from '@/domain/tax/types';
 import { loadSplitAdjustedLedgerInput } from './applySplits';
+import { usesStatementDividends } from '@/domain/otherBroker';
+import { closeOn, latestStatement, pickFx, type MarketSeries } from '@/features/dashboard/pnlModel';
+import { readMarketPrices } from '@/features/dashboard/marketPrices';
+import { latestFx as lastTradeFx, type PriceSource } from '@/domain/pnl';
 
 export interface EnrichedPosition {
   symbol: string;
@@ -26,6 +30,9 @@ export interface EnrichedPosition {
   costBasisCcy: number;
   costBasisTHB: number;
   priceCcy: number;
+  priceSource?: PriceSource;
+  priceAsOf?: string;
+  priceAt?: number;
   valueCcy: number;
   valueTHB: number;
   unrealizedCcy: number;
@@ -71,23 +78,38 @@ export interface PortfolioSnapshot {
 
 const n = (v: string | number | null | undefined) => (v == null ? 0 : Number(v) || 0);
 
-function extractStatementPrices(docs: SourceDocument[]): { prices: Map<string, number>; fx: number | null } {
-  const statements = docs
-    .filter((d) => !d.ignoredAt && !d.voidedBy && d.statement?.asOf)
-    .sort((a, b) => (b.statement!.asOf ?? '').localeCompare(a.statement!.asOf ?? ''));
-
-  const prices = new Map<string, number>();
-  let fx: number | null = null;
-  for (const doc of statements) {
-    if (fx === null && doc.statement?.fxBot) fx = n(doc.statement.fxBot) || null;
-    for (const h of doc.statement?.holdings ?? []) {
-      if (!prices.has(h.symbol) && h.priceUSD) {
-        const p = n(h.priceUSD);
-        if (p > 0) prices.set(h.symbol, p);
-      }
-    }
+export function dollarRate(
+  statement: ReturnType<typeof latestStatement>,
+  series: MarketSeries | undefined,
+  positions: readonly Position[],
+  transactions: readonly Transaction[],
+  today: string,
+): number {
+  const held = positions.filter((p) => p.market === 'OFFSHORE');
+  const rate = held.length > 0 ? n(pickFx(statement, series, held, today) ?? lastTradeFx(held)) : 0;
+  if (rate > 0) return rate;
+  const sortedTxs = [...transactions].sort((a, b) => b.tradeDate.localeCompare(a.tradeDate));
+  for (const t of sortedTxs) {
+    if (t.impliedFx && n(t.impliedFx) > 10) return n(t.impliedFx);
+    if (t.currency === 'USD' && t.gross.thb && n(t.gross.ccy) > 0) return n(t.gross.thb) / n(t.gross.ccy);
   }
-  return { prices, fx };
+  return n(statement?.fxBot) || 34.0;
+}
+
+export function pickPrice(
+  p: Pick<Position, 'market' | 'lastPrice' | 'lastTradeDate'>,
+  statement: { price: number; asOf: string } | undefined,
+  series: MarketSeries | undefined,
+  today: string,
+): { price: number; source: PriceSource; asOf: string; at?: number } {
+  const own = { price: n(p.lastPrice), source: 'LAST_TRADE' as const, asOf: p.lastTradeDate };
+  if (p.market !== 'OFFSHORE') return own;
+  const st = statement && statement.asOf >= p.lastTradeDate ? statement : undefined;
+  const close = closeOn(series, today);
+  if (close && close.asOf >= p.lastTradeDate && (!st || close.asOf > st.asOf)) {
+    return { ...close, source: 'MARKET', ...(series?.at ? { at: series.at } : {}) };
+  }
+  return st ? { ...st, source: 'STATEMENT' } : own;
 }
 
 function extractStatementDividends(docs: SourceDocument[], fallbackFx: number) {
@@ -158,6 +180,7 @@ export function usePortfolioData(): PortfolioSnapshot {
     return {
       transactions: adjusted.transactions,
       splits: adjusted.splits,
+      market: await readMarketPrices(adjusted.transactions, documents),
       documents,
       dividends,
       thaiDividends,
@@ -221,20 +244,14 @@ export function usePortfolioData(): PortfolioSnapshot {
 
     const fifo = runLedger({ transactions: filteredTxs, method: 'FIFO', splits: raw.splits });
     const avg = runLedger({ transactions: filteredTxs, method: 'AVERAGE', splits: raw.splits });
-    const { prices: stmtPrices, fx: stmtFx } = extractStatementPrices(raw.documents);
+    const statement = latestStatement(raw.documents, today);
+    const stmtPrices = new Map(
+      (statement?.holdings ?? []).flatMap((h) =>
+        n(h.priceUSD) > 0 ? [[h.symbol, { price: n(h.priceUSD), asOf: statement!.asOf }] as const] : [],
+      ),
+    );
 
-    let latestFx = stmtFx ?? 34.0;
-    const sortedTxs = [...raw.transactions].sort((a, b) => b.tradeDate.localeCompare(a.tradeDate));
-    for (const t of sortedTxs) {
-      if (t.impliedFx && n(t.impliedFx) > 10) {
-        latestFx = n(t.impliedFx);
-        break;
-      }
-      if (t.currency === 'USD' && t.gross.thb && n(t.gross.ccy) > 0) {
-        latestFx = n(t.gross.thb) / n(t.gross.ccy);
-        break;
-      }
-    }
+    const latestFx = dollarRate(statement, raw.market?.fx, fifo.positions, raw.transactions, today);
 
     // Build individual positions with exact expired-option $0 valuation
     let expiredContracts = 0;
@@ -249,7 +266,8 @@ export function usePortfolioData(): PortfolioSnapshot {
       const avgCostCcy = n(p.avgCostCcy);
       const isOpt = p.instrument === 'OPTION' || isOptionSymbol(p.symbol);
       const expired = isOpt && isOptionExpired(p.symbol, today);
-      const priceCcy = expired ? 0 : (stmtPrices.get(p.symbol) ?? n(p.lastPrice) ?? avgCostCcy);
+      const picked = pickPrice(p, stmtPrices.get(p.symbol), raw.market?.stocks[p.symbol], today);
+      const priceCcy = expired ? 0 : picked.price;
       const valueCcy = units * priceCcy;
       const fx = p.currency === 'THB' ? 1 : latestFx;
       const valueTHB = valueCcy * fx;
@@ -274,6 +292,7 @@ export function usePortfolioData(): PortfolioSnapshot {
         costBasisCcy,
         costBasisTHB,
         priceCcy,
+        ...(expired ? {} : { priceSource: picked.source, priceAsOf: picked.asOf, priceAt: picked.at }),
         valueCcy,
         valueTHB,
         unrealizedCcy,
@@ -350,7 +369,7 @@ export function usePortfolioData(): PortfolioSnapshot {
     const statementDividends = extractStatementDividends(raw.documents, latestFx);
     const manualDivTHB = raw.dividends.reduce((s, d) => s + n(d.netUSD) * (n(d.fxAtPay) || latestFx), 0);
     const stmtDivTHB =
-      raw.dividends.length === 0 ? statementDividends.reduce((s, d) => s + d.netUSD * d.fx, 0) : 0;
+      usesStatementDividends(raw.dividends) ? statementDividends.reduce((s, d) => s + d.netUSD * d.fx, 0) : 0;
     const thaiDivTHB = raw.thaiDividends.reduce((s, d) => s + (n(d.grossTHB) - n(d.whtTHB)), 0);
     const totalDividendsTHB = manualDivTHB + stmtDivTHB + thaiDivTHB;
 
